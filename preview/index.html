@@ -11,6 +11,8 @@
   #ui label{display:block;margin:3px 0;user-select:none}
   #ui input[type=range]{width:170px;vertical-align:middle}
   #hint{position:absolute;bottom:8px;left:12px;color:#8b96ad;font-size:12px}
+  #err{position:absolute;top:10px;right:10px;max-width:45%;max-height:60%;overflow:auto;background:rgba(60,10,10,.9);
+       border:1px solid #a33;border-radius:8px;padding:10px 12px;color:#ffb0b0;font:12px/1.4 monospace;white-space:pre-wrap;display:none}
 </style>
 </head>
 <body>
@@ -25,8 +27,11 @@
   <label>Heure : <input type="range" id="tod" min="0" max="24" step="0.1" value="10.5"> <span id="todv">10.5</span>h</label>
 </div>
 <div id="hint">Glisser : orbite — molette : zoom</div>
+<div id="err"></div>
 <script>
 "use strict";
+window.addEventListener('error',e=>{const d=document.getElementById('err');
+  d.style.display='block'; d.textContent='Erreur : '+(e.message||e.type)+' @ '+(e.lineno||'?');});
 /* ============================================================
    Aperçu WebGL du rendu vise par le pack OptiFine 1.21.1 :
    terrain voxel, ombres douces, god rays, eau (réflexion planaire,
@@ -127,9 +132,11 @@ vbo.idx=gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,vbo.idx);
 gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,new Uint32Array(idx),gl.STATIC_DRAW);
 const NIDX=idx.length;
 
-// heightmap en texture (pour l'écume)
+// heightmap en texture (pour l'écume) — UNSIGNED_BYTE pour compatibilité WebGL1 max
 const htex=gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D,htex);
-gl.texImage2D(gl.TEXTURE_2D,0,gl.LUMINANCE,N,N,0,gl.LUMINANCE,gl.FLOAT,new Float32Array(H.map(h=>h/32)));
+const hbytes=new Uint8Array(N*N);
+for(let i=0;i<N*N;i++) hbytes[i]=Math.max(0,Math.min(255,Math.round(H[i]/32*255)));
+gl.texImage2D(gl.TEXTURE_2D,0,gl.LUMINANCE,N,N,0,gl.LUMINANCE,gl.UNSIGNED_BYTE,hbytes);
 gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
 gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
 gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
@@ -254,7 +261,11 @@ void main(){
   vec3 v=normalize(uCam-vW);
   float fres=pow(1.0-max(dot(n,v),0.0),5.0)*0.85+0.06;
   vec4 rc=uReflVP*vec4(vW,1.0); vec2 ruv=rc.xy/rc.w*0.5+0.5;
-  vec3 refl=texture2D(uRefl,clamp(ruv,0.002,0.998)).rgb;
+  vec3 rdir=normalize(reflect(-v,n));
+  vec3 skyRefl=mix(vec3(0.55,0.68,0.85), vec3(0.08,0.25,0.6), clamp(rdir.y,0.0,1.0));
+  skyRefl+=vec3(1.0,0.7,0.4)*pow(max(dot(rdir,normalize(uSunDir)),0.0),350.0)*uDay*2.0;
+  bool inb = ruv.x>0.0&&ruv.x<1.0&&ruv.y>0.0&&ruv.y<1.0;
+  vec3 refl=inb ? texture2D(uRefl,ruv).rgb : skyRefl;
   vec2 off=n.xz*0.03*clamp(vDepth*0.05,0.2,1.5);
   vec3 refr=texture2D(uScene,gl_FragCoord.xy*uPix+off).rgb;
   refr*=exp(-vec3(0.55,0.22,0.12)*1.2);
@@ -370,11 +381,22 @@ function makeShadowTarget(w,h){
   gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
   gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
   gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_COMPARE_MODE,gl.NONE);
+  // attachement couleur factice (WebGL1 exige une cible couleur valide)
+  const ct=gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D,ct);
+  gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,w,h,0,gl.RGBA,gl.UNSIGNED_BYTE,null);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
   const fb=gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER,fb);
   gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.DEPTH_ATTACHMENT,gl.TEXTURE_2D,t,0);
-  gl.drawBuffers([gl.NONE]); gl.readBuffer(gl.NONE);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,ct,0);
+  if (gl.drawBuffers) gl.drawBuffers([gl.NONE]);
+  if (gl.readBuffer) gl.readBuffer(gl.NONE);
+  const st=gl.checkFramebufferStatus(gl.FRAMEBUFFER);
   gl.bindFramebuffer(gl.FRAMEBUFFER,null);
-  return {fb,t,w,h};
+  if (st!==gl.FRAMEBUFFER_COMPLETE) throw new Error('shadow FBO incomplete: '+st);
+  return {fb,t,ct,w,h};
 }
 let SW=1024, SHADOW=makeShadowTarget(SW,SW);
 let sceneT, reflT, brightT, blurT, godT;
@@ -452,14 +474,20 @@ function frame(){
   gl.enable(gl.DEPTH_TEST); gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK);
   drawMesh(pShadow,sProj,sView);
 
+  /* uniforms de la scène (posés une fois, réutilisés pour le rendu miroir) */
+  gl.useProgram(pScene);
+  gl.uniform3fv(gl.getUniformLocation(pScene,'uSunDir'),sun);
+  gl.uniform3fv(gl.getUniformLocation(pScene,'uCam'),eye);
+  gl.uniform1f(gl.getUniformLocation(pScene,'uDay'),dayF);
+  gl.uniform1f(gl.getUniformLocation(pScene,'uTime'),t*100);
+  gl.uniformMatrix4fv(gl.getUniformLocation(pScene,'uShadowVP'),false,shadowVP);
+  gl.uniform2f(gl.getUniformLocation(pScene,'uShadowOff'),1/SW,1/SW);
+  bindTex(0,SHADOW.t,'uShadow',pScene);
+
   /* réflexion planaire */
   const reflEye=[eye[0], 2*WL-eye[1], eye[2]];
-  const reflView=lookAt(reflEye,[eye[0],2*WL-eye[1],eye[2]],[0,1,0]);
-  // attention : lookAt avec cible reflétée
-  const tgt=[N/2, 2*WL-5, N/2];
-  const rView=lookAt(reflEye,tgt,[0,1,0]);
-  const reflVP=mul(proj,mul(rView, [1,0,0,0, -1,0,0,0, 0,0,1,0, 0,2*WL,0,1]));
-  // rendu scène miroir
+  const rView=lookAt(reflEye,[N/2, 2*WL-5, N/2],[0,1,0]);
+  const reflVP=mul(proj,rView);
   gl.bindFramebuffer(gl.FRAMEBUFFER,reflT.fb);
   gl.viewport(0,0,reflT.w,reflT.h); gl.clearColor(0,0,0,1); gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
   gl.frontFace(gl.CW);
@@ -481,17 +509,7 @@ function frame(){
   gl.uniform3fv(gl.getUniformLocation(pSky,'uCamPos'),eye);
   drawQuad(pSky);
   gl.enable(gl.DEPTH_TEST); gl.depthMask(true);
-  // terrain
-  gl.useProgram(pScene);
-  gl.uniformMatrix4fv(gl.getUniformLocation(pScene,'uProj'),false,proj);
-  gl.uniformMatrix4fv(gl.getUniformLocation(pScene,'uView'),false,view);
-  gl.uniform3fv(gl.getUniformLocation(pScene,'uSunDir'),sun);
-  gl.uniform3fv(gl.getUniformLocation(pScene,'uCam'),eye);
-  gl.uniform1f(gl.getUniformLocation(pScene,'uDay'),dayF);
-  gl.uniform1f(gl.getUniformLocation(pScene,'uTime'),t*100);
-  gl.uniformMatrix4fv(gl.getUniformLocation(pScene,'uShadowVP'),false,shadowVP);
-  gl.uniform2f(gl.getUniformLocation(pScene,'uShadowOff'),1/SW,1/SW);
-  bindTex(0,SHADOW.t,'uShadow',pScene);
+  // terrain (les uniforms pScene sont déjà posés ; drawMesh renseigne uProj/uView)
   drawMesh(pScene,proj,view);
   // eau
   gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
