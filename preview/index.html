@@ -161,7 +161,7 @@ varying vec3 vN; varying vec3 vC; varying float vE; varying vec3 vW;
 void main(){ vN=aNrm; vC=aCol; vE=aEmi; vW=aPos;
   gl_Position=uProj*uView*vec4(aPos,1.0); }`;
 
-const FS_SHADOW=`precision mediump float; void main(){ gl_FragColor=vec4(gl_FragCoord.z); }`;
+const FS_SHADOW=`precision mediump float; void main(){ float d=gl_FragCoord.z; gl_FragColor=vec4(d,d,d,1.0); }`;
 
 const FS_SCENE=`
 precision mediump float;
@@ -374,29 +374,23 @@ function makeTarget(w,h,depth){
   return {fb,t,rb,w,h};
 }
 function makeShadowTarget(w,h){
+  // WebGL1 sans extension : on "packe" la profondeur dans une texture RGBA
+  // (le shader d'ombre écrit gl_FragCoord.z dans R) + renderbuffer de profondeur.
   const t=gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D,t);
-  gl.texImage2D(gl.TEXTURE_2D,0,gl.DEPTH_COMPONENT,w,h,0,gl.DEPTH_COMPONENT,gl.UNSIGNED_SHORT,null);
-  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);
-  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
-  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
-  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
-  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_COMPARE_MODE,gl.NONE);
-  // attachement couleur factice (WebGL1 exige une cible couleur valide)
-  const ct=gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D,ct);
   gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,w,h,0,gl.RGBA,gl.UNSIGNED_BYTE,null);
   gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);
   gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
   gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
   gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+  const rb=gl.createRenderbuffer(); gl.bindRenderbuffer(gl.RENDERBUFFER,rb);
+  gl.renderbufferStorage(gl.RENDERBUFFER,gl.DEPTH_COMPONENT16,w,h);
   const fb=gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER,fb);
-  gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.DEPTH_ATTACHMENT,gl.TEXTURE_2D,t,0);
-  gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,ct,0);
-  if (gl.drawBuffers) gl.drawBuffers([gl.NONE]);
-  if (gl.readBuffer) gl.readBuffer(gl.NONE);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,t,0);
+  gl.framebufferRenderbuffer(gl.FRAMEBUFFER,gl.DEPTH_ATTACHMENT,gl.RENDERBUFFER,rb);
   const st=gl.checkFramebufferStatus(gl.FRAMEBUFFER);
   gl.bindFramebuffer(gl.FRAMEBUFFER,null);
   if (st!==gl.FRAMEBUFFER_COMPLETE) throw new Error('shadow FBO incomplete: '+st);
-  return {fb,t,ct,w,h};
+  return {fb,t,rb,w,h};
 }
 let SW=1024, SHADOW=makeShadowTarget(SW,SW);
 let sceneT, reflT, brightT, blurT, godT;
@@ -470,7 +464,7 @@ function frame(){
   const sProj=ortho(-45,45,-45,45,1,160);
   const shadowVP=mul(sProj,sView);
   gl.bindFramebuffer(gl.FRAMEBUFFER,SHADOW.fb);
-  gl.viewport(0,0,SW,SW); gl.clear(gl.DEPTH_BUFFER_BIT);
+  gl.viewport(0,0,SW,SW); gl.clearColor(1,1,1,1); gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
   gl.enable(gl.DEPTH_TEST); gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK);
   drawMesh(pShadow,sProj,sView);
 
