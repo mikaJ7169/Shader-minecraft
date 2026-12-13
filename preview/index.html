@@ -245,11 +245,11 @@ void main(){
 
 const VS_WATER=`
 attribute vec3 aPos; uniform mat4 uProj,uView; varying vec3 vW; varying float vDepth;
-uniform vec3 uCam;
+uniform highp vec3 uCam;
 void main(){ vW=aPos; vDepth=length(aPos-uCam); gl_Position=uProj*uView*vec4(aPos,1.0); }`;
 const FS_WATER=`
 precision mediump float;
-varying vec3 vW; varying float vDepth; uniform vec3 uCam; uniform float uTime,uDay; uniform vec3 uSunDir;
+varying vec3 vW; varying float vDepth; uniform highp vec3 uCam; uniform float uTime,uDay; uniform vec3 uSunDir;
 uniform mat4 uReflVP; uniform sampler2D uScene,uRefl,uHeight; uniform vec2 uPix;
 float wave(vec2 p,float t){ return sin(p.x*1.5+t*1.7)*0.35+sin(p.y*2.3-t*1.3)*0.25+sin((p.x+p.y)*3.1+t*2.1)*0.15; }
 void main(){
