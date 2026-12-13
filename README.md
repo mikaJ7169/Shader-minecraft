@@ -13,7 +13,11 @@ Pack de shaders complet (format classique **OptiFine**, **GLSL 120**) pensé pou
 
 ## Aperçu du rendu sans lancer Minecraft
 
-Ouvre [`preview/index.html`](preview/index.html) dans un navigateur : une scène voxel WebGL reproduit l'essentiel du rendu (ombres douces PCF, god rays, eau avec réflexion planaire + réfraction + écume + caustiques, bloom, ACES, aurores la nuit). Réglages disponibles : god rays, ombres, bloom, réflexions, aurores, et heure de la journée (glisser pour orbiter, molette pour zoomer).
+Ouvre [`preview/index.html`](preview/index.html) dans un navigateur : une scène voxel WebGL reproduit l'essentiel du rendu — ombres douces PCF, god rays, eau (réflexion planaire + réfraction + écume + caustiques), bloom HDR, ACES, aurores la nuit, **météo dynamique (clair, nuageux, pluie, neige, orage avec éclairs)**, mouillage du sol, gouttes de pluie sur l'objectif, brouillard, couchers de soleil orangés.
+
+Réglages : menu déroulant météo (ou mode Auto qui cycle), cases à cocher (god rays, ombres, bloom, réflexions, aurores), curseur d'heure ; glisser = orbite, molette = zoom ; compteur FPS en bas à droite ; toute erreur JS s'affiche dans l'encadré rouge en haut à droite.
+
+Test headless (auto-correction sans navigateur) : `node preview/test.mjs` — mock WebGL + lint GLSL (précision des uniforms partagés VS/FS, varyings, délimiteurs) + 98 frames réparties sur 30 scénarios météo/heure.
 
 ## Pipeline de rendu
 
