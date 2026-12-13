@@ -15,6 +15,16 @@ float waveHeight(vec2 p, float t) {
     return h;
 }
 
+// Caustiques : deux couches de bruit "pincé" qui simulent la focalisation
+// de la lumiere a travers la surface de l'eau.
+float caustics(vec2 p, float t) {
+    vec2 q = p * 1.6;
+    float c = 0.0;
+    c += pow(clamp(1.0 - abs(snoise2(q * 1.4 + vec2(t * 0.35, -t * 0.22))) * 2.0, 0.0, 1.0), 8.0);
+    c += pow(clamp(1.0 - abs(snoise2(q * 3.2 - vec2(t * 0.27, t * 0.31) + 5.0)) * 2.0, 0.0, 1.0), 10.0);
+    return clamp(c * 1.6, 0.0, 1.0);
+}
+
 vec3 calcWaterNormal(vec3 worldPos, float t, float dist) {
     float e = 0.06 + dist * 0.004;
     float hL = waveHeight(worldPos.xz - vec2(e, 0.0), t);

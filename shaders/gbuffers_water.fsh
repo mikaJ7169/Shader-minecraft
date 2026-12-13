@@ -3,6 +3,8 @@
 #include "/include/settings.glsl"
 #include "/include/common.glsl"
 #include "/include/textures.glsl"
+
+const int colortex0Format = RGBA16F;
 #include "/include/noise.glsl"
 #include "/include/water.glsl"
 

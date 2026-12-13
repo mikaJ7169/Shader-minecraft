@@ -1,7 +1,7 @@
 // ============================================================
 //  Eclairage PBR : Fresnel de Schlick, GGX, ambient
-//  hemispherique, couleur soleil/lune.
-//  A inclure apres common.glsl et settings.glsl.
+//  hemispherique, couleur soleil/lune, scintillement.
+//  A inclure apres common.glsl, noise.glsl et settings.glsl.
 // ============================================================
 
 vec3 sunLightColor() {
@@ -26,6 +26,13 @@ float geometrySmith(float ndv, float ndl, float a) {
     float gv = ndv / (ndv * (1.0 - k) + k);
     float gl = ndl / (ndl * (1.0 - k) + k);
     return gv * gl;
+}
+
+// Scintillement des torches : bruit temporel par cellule de bloc.
+float torchFlicker(vec3 wp, float t) {
+    float cell = hash11(floor(wp.x * 2.3) * 17.0 + floor(wp.y * 2.3) * 31.0 + floor(wp.z * 2.3) * 47.0);
+    float n = snoise2(vec2(t * 11.0, cell * 57.0)) * 0.5 + 0.5;
+    return 0.78 + 0.42 * n;
 }
 
 vec3 specularGGX(vec3 n, vec3 v, vec3 l, vec3 f0, float rough) {

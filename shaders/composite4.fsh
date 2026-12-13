@@ -3,6 +3,8 @@
 #include "/include/settings.glsl"
 #include "/include/common.glsl"
 #include "/include/textures.glsl"
+
+const int colortex0Format = RGBA16F;
 #include "/include/noise.glsl"
 #include "/include/lighting.glsl"
 #include "/include/ssr.glsl"
@@ -25,7 +27,7 @@ void main() {
     float mat = decodeMat(gb2.a);
     float smooth = gb3.r;
     float metal = gb3.g;
-    if (smooth < 0.04 && abs(mat - MAT_WATER) > 0.5) {
+    if (smooth < 0.04 && metal < 0.5 && abs(mat - MAT_WATER) > 0.5) {
         gl_FragData[0] = vec4(col, 1.0);
         return;
     }
@@ -51,7 +53,7 @@ void main() {
     float ndl = max(dot(n, sunDirW), 0.0);
     vec3 F = fresnelSchlick(max(dot(n, v), 0.0), f0);
     vec3 lightCol = sunLightColor();
-    float strength = abs(mat - MAT_WATER) < 0.5 ? 1.0 : smooth * 0.8;
+    float strength = abs(mat - MAT_WATER) < 0.5 ? 1.0 : max(smooth * 0.8, metal);
 
     col += refl * F * strength;
     col += specularGGX(n, v, sunDirW, f0, rough) * lightCol * ndl * clamp(data5.g, 0.0, 1.0) * 4.0;

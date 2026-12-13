@@ -5,11 +5,7 @@
 #include "/include/textures.glsl"
 #include "/include/noise.glsl"
 
-/*
 const int colortex0Format = RGBA16F;
-const int colortex6Format = RGBA16F;
-const int colortex7Format = RGBA16F;
-*/
 
 /* RENDERTARGETS: 0,1,2,3,4 */
 
@@ -32,7 +28,7 @@ void main() {
     float smooth = clamp(mix(0.06, 0.55, wet) + emiss * 0.2, 0.0, 1.0);
 
     gl_FragData[0] = vec4(albedo, 1.0);
-    gl_FragData[1] = vec4(lmcoord, 0.0, 1.0);
+    gl_FragData[1] = vec4(lmcoord, 0.0, 0.0);
     gl_FragData[2] = vec4(encodeNormal(normalize(normal)), encodeMat(MAT_TERRAIN));
     gl_FragData[3] = vec4(smooth, 0.0, emiss, wet);
     gl_FragData[4] = vec4(albedo, 1.0);

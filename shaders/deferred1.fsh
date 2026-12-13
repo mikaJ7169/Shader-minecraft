@@ -4,6 +4,8 @@
 #include "/include/common.glsl"
 #include "/include/textures.glsl"
 
+const int colortex6Format = RGBA16F;
+
 /* RENDERTARGETS: 6 */
 
 varying vec2 texcoord;
