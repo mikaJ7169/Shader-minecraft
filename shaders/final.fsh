@@ -269,7 +269,7 @@ varying vec2 texcoord;
 vec3 sampleSceneCA(vec2 uv) {
     vec2 d = uv - 0.5;
     float r2 = dot(d, d);
-    vec2 off = (abs(d) > 1e-5 ? d / max(length(d), 1e-5) : vec2(0.0)) * CHROMA * 0.0022 * (1.0 + r2 * 6.0);
+    vec2 off = (length(d) > 1e-5 ? d / max(length(d), 1e-5) : vec2(0.0)) * CHROMA * 0.0022 * (1.0 + r2 * 6.0);
     float g = texture2D(colortex0, uv).g;
     float r = texture2D(colortex0, clamp(uv + off, 0.001, 0.999)).r;
     float b = texture2D(colortex0, clamp(uv - off, 0.001, 0.999)).b;

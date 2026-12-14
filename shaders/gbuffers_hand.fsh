@@ -1,5 +1,9 @@
 #version 120
 
+#ifndef RGBA16F
+#define RGBA16F 32859 // GL_RGBA16F
+#endif
+
 /* ===== include/settings.glsl ===== */
 // ============================================================
 //  Options utilisateur (affichees dans "Shader Pack Settings").
