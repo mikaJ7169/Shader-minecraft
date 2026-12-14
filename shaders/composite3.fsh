@@ -44,6 +44,11 @@ void main() {
         blockLight *= mix(1.0, torchFlicker(wp, frameTime), lm.r);
     }
     vec3 direct = lightCol * ndl * shadow * smoothstep(0.0, 0.35, lm.g);
+    if (CLOUD_SHADOWS == 1) {
+        float cn = fbm(wp.xz * 0.008 + vec2(frameTime * 0.010, frameTime * 0.003));
+        float csh = mix(1.0, smoothstep(0.35, 0.75, cn), 0.65 * CLOUD_COVER);
+        direct *= csh;
+    }
 
     vec3 result;
     if (abs(mat - MAT_WATER) < 0.5) {

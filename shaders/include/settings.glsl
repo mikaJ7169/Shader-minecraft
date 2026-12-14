@@ -30,6 +30,7 @@
 #define WETNESS 1.0 // 0.0, 0.5, 1.0
 #define AURORA 1 // 0, 1
 #define CAUSTICS 1 // 0, 1
+#define CLOUD_SHADOWS 1 // 0, 1
 
 // --- Lumiere ---
 #define SUN_INTENSITY 1.25 // 0.5, 0.8, 1.0, 1.25, 1.6, 2.0

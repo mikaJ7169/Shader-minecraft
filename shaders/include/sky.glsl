@@ -26,6 +26,10 @@ vec3 skyColorAt(vec3 dir, vec3 sunDir, float dayF) {
     col += vec3(1.0, 0.62, 0.32) * pow(s, 24.0) * 0.35 * dayF;
     col += vec3(0.85, 0.55, 0.35) * pow(s, 3.0) * 0.10 * dayF;
     col = mix(col, vec3(0.55, 0.62, 0.75) * (0.15 + 0.85 * dayF), pow(1.0 - h, 8.0) * 0.8);
+    // bande orangée du coucher/lever de soleil
+    float se = clamp(sunDir.y, 0.0, 1.0);
+    float sunset = pow(1.0 - se, 3.0) * dayF;
+    col = mix(col, vec3(0.98, 0.48, 0.20) * (0.30 + 0.70 * dayF), sunset * pow(1.0 - h, 2.5) * 0.55);
     col += auroraLayer(dir, 1.0 - dayF);
     return col;
 }

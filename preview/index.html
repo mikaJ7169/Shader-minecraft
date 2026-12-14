@@ -132,6 +132,22 @@ for(const [x,z] of trees){
 }
 for(const [x,z] of lanterns){const h=H[x*N+z]; block(x,h,z,LANT,1); block(x,h-1,z,TRUNK,0);}
 
+// touffes d'herbe et fleurs (petites croix de quads au sol)
+const LANTW=new Float32Array(lanterns.flatMap(([x,z])=>{const h=H[x*N+z];return [x+0.5,h+0.5,z+0.5];}));
+const TUFT=[0.30,0.55,0.20];
+const FLOWERS=[[0.85,0.20,0.20],[0.95,0.85,0.25],[0.92,0.92,0.95],[0.75,0.40,0.85]];
+for(let i=0;i<170;i++){
+  const x=Math.floor(hash(i,1.3)*N), z=Math.floor(hash(i,7.7)*N);
+  const h=H[x*N+z];
+  if(h<=WL+1) continue;
+  const cx=x+0.2+hash(i,3.1)*0.6, cz=z+0.2+hash(i,5.7)*0.6;
+  const fc=FLOWERS[Math.floor(hash(i,11.3)*FLOWERS.length)%FLOWERS.length];
+  const cr=hash(i,9.2)>0.72?fc:TUFT;
+  const s=0.10+hash(i,13.7)*0.10, hh=0.30+s;
+  quad([cx-s,h+0.01,cz],[cx-s,h+hh,cz],[cx+s,h+hh,cz],[cx+s,h+0.01,cz],[0,1,0],cr,0);
+  quad([cx,h+0.01,cz-s],[cx,h+hh,cz-s],[cx,h+hh,cz+s],[cx,h+0.01,cz+s],[0,1,0],cr,0);
+}
+
 const vbo={};
 vbo.pos=gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER,vbo.pos);
 gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(pos),gl.STATIC_DRAW);
@@ -163,7 +179,7 @@ gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([0,WL,0, N,WL,0, N,WL,N, 0,WL,N])
 const NP=1400;
 const ppos=new Float32Array(NP*3), pvel=new Float32Array(NP*3), pkind=new Float32Array(NP);
 const pvbo=gl.createBuffer();
-for(let i=0;i<NP;i++){ pkind[i]=i%2; }
+for(let i=0;i<NP;i++){ pkind[i]=i%3; }
 
 /* ---------- météo ---------- */
 const WEATHER={
@@ -199,9 +215,14 @@ const FS_SCENE=`
 precision mediump float;
 varying vec3 vN; varying vec3 vC; varying float vE; varying vec3 vW;
 uniform vec3 uSunDir; uniform highp vec3 uCam; uniform sampler2D uShadow; uniform vec2 uShadowOff;
-uniform float uDay; uniform float uTime; uniform float uFog; uniform float uWet; uniform float uLightning; uniform float uSunMul; uniform float uAmbMul;
+uniform vec3 uLanterns[3];
+uniform float uDay; uniform float uTime; uniform float uFog; uniform float uWet; uniform float uLightning; uniform float uSunMul; uniform float uAmbMul; uniform float uCloud;
 uniform mat4 uShadowVP;
 float hash(vec2 p){ vec3 p3=fract(vec3(p.xyx)*0.1031); p3+=dot(p3,p3.yzx+33.33); return fract((p3.x+p3.y)*p3.z); }
+float snoise(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*(3.0-2.0*f);
+  return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y); }
+float fbm(vec2 p){ float v=0.0,a=0.5; mat2 r=mat2(0.8,0.6,-0.6,0.8);
+  for(int i=0;i<4;i++){ v+=a*snoise(p); p=r*p*2.02+vec2(3.1,7.7); a*=0.5; } return v; }
 float pcf(vec3 w){
   vec4 sc=uShadowVP*vec4(w,1.0); vec2 uv=sc.xy/sc.w*0.5+0.5;
   if(uv.x<0.0||uv.x>1.0||uv.y<0.0||uv.y>1.0) return 1.0;
@@ -222,6 +243,10 @@ void main(){
   vec3 sunC = mix(vec3(0.25,0.35,0.75), vec3(1.0,0.82,0.58), uDay) * (2.6*uDay+0.25);
   sunC *= uSunMul;
   float ndl=max(dot(n,uSunDir),0.0)*sh;
+  // ombres projetées des nuages (fbm procédural sur la position monde)
+  float cn=fbm(vW.xz*0.006 + vec2(uTime*0.004, uTime*0.0013));
+  float csh=mix(1.0, smoothstep(1.0-uCloud, 1.0-uCloud+0.3, cn), 0.75*uCloud);
+  ndl*=csh;
   vec3 amb=mix(vec3(0.05,0.06,0.12), vec3(0.38,0.45,0.63), uDay)*(0.5+0.5*n.y)*uAmbMul;
   amb += vec3(0.55,0.6,0.75)*uLightning*0.8;
   sunC += vec3(0.9,0.95,1.0)*uLightning*1.5;
@@ -230,6 +255,14 @@ void main(){
   vec3 albedo=vC*v;
   albedo *= mix(vec3(1.0), vec3(0.45,0.5,0.6), uWet);            // sol mouillé : plus sombre
   vec3 col=albedo*(sunC*ndl+amb);
+  // lanternes : vraies sources ponctuelles chaudes
+  for(int i=0;i<3;i++){
+    vec3 L=uLanterns[i];
+    float d=distance(vW,L);
+    float att=1.0/(1.0+d*d*0.06);
+    float flick=0.85+0.15*sin(uTime*0.7+float(i)*2.1);
+    col+=albedo*vec3(1.0,0.58,0.22)*att*2.4*flick;
+  }
   col += albedo * sunC * ndl * uWet * 0.35;                      // reflet spéculaire mouillé
   if(vE>0.5) col=vC*(2.6+0.8*uLightning);
   if(vW.y < ${WL.toFixed(1)} && uDay>0.02)
@@ -274,6 +307,11 @@ void main(){
   vec3 cloudCol=mix(vec3(0.10,0.11,0.15), vec3(1.05,1.05,1.1), uDay);
   cloudCol*=0.35+0.65*uSunMul;
   col=mix(col, cloudCol, ca*0.9);
+  // teinte orangée du couchant sur la horizon et les nuages
+  float se=clamp(uSunDir.y,0.0,1.0);
+  float ss=pow(1.0-se,3.0)*uDay;
+  col+=vec3(1.0,0.45,0.15)*ss*pow(max(1.0-h,0.0),3.0)*0.45;
+  col+=vec3(1.0,0.5,0.25)*ca*ss*pow(max(1.0-dir.y,0.0),2.0)*0.5;
   float night=1.0-uDay;
   if(dir.y>0.0){
     vec2 uv=vec2(atan(dir.x,dir.z),asin(clamp(dir.y,-1.0,1.0)))*55.0;
@@ -282,6 +320,10 @@ void main(){
       float d=length(fract(uv)-0.5-sp);
       float tw=0.6+0.4*sin(uTime*2.0+hh*80.0);
       col+=vec3(0.85,0.9,1.0)*smoothstep(0.10,0.0,d)*tw*(hh-0.996)*250.0*night; }
+    // voie lactée
+    float az0=atan(dir.x,dir.z);
+    float mw=fbm(vec2(az0*3.0+10.0, dir.y*8.0));
+    col+=vec3(0.10,0.12,0.19)*smoothstep(0.55,0.9,mw)*night*0.6;
   }
   if(night>0.02 && dir.y>0.02 && uAurora>0.5){
     float az=atan(dir.x,dir.z);
@@ -342,15 +384,18 @@ void main(){
 
 const VS_PART=`
 attribute vec3 aPos; attribute float aKind;
-uniform mat4 uProj,uView; uniform float uPx; uniform float uRainAmt,uSnowAmt;
+uniform mat4 uProj,uView; uniform float uPx; uniform float uRainAmt,uSnowAmt,uNight,uTime;
 varying float vKind; varying float vAlpha;
 void main(){
   vKind=aKind;
   vec4 cp=uProj*uView*vec4(aPos,1.0);
   float dist=max(cp.w,0.1);
-  float sz = aKind<0.5 ? 2.0+uRainAmt*2.0 : 3.0+uSnowAmt*3.0;
+  float sz; float al;
+  if(aKind<0.5){ sz=2.0+uRainAmt*2.0; al=uRainAmt; }
+  else if(aKind<1.5){ sz=3.0+uSnowAmt*3.0; al=uSnowAmt; }
+  else { sz=2.6; al=uNight*(0.35+0.65*abs(sin(uTime*0.05+aPos.x*3.0+aPos.z*7.0))); }
   gl_PointSize = sz * uPx / dist;
-  vAlpha = aKind<0.5 ? uRainAmt : uSnowAmt;
+  vAlpha = al;
   gl_Position=cp;
 }`;
 const FS_PART=`
@@ -358,13 +403,15 @@ precision mediump float;
 varying float vKind; varying float vAlpha;
 void main(){
   vec2 q=gl_PointCoord-0.5;
-  if(vKind<0.5){ // pluie : traînée verticale
+  if(vKind<0.5){
     float streak=smoothstep(0.25,0.05,abs(q.x))*smoothstep(0.5,0.1,abs(q.y));
     gl_FragColor=vec4(vec3(0.65,0.72,0.85), streak*vAlpha*0.55);
-  } else {      // neige : flocon doux
+  } else if(vKind<1.5){
     float d=length(q);
-    float fl=smoothstep(0.45,0.05,d);
-    gl_FragColor=vec4(vec3(0.95,0.97,1.0), fl*vAlpha*0.85);
+    gl_FragColor=vec4(vec3(0.95,0.97,1.0), smoothstep(0.45,0.05,d)*vAlpha*0.85);
+  } else {
+    float d=length(q);
+    gl_FragColor=vec4(vec3(0.75,1.0,0.35)*smoothstep(0.4,0.05,d)*1.8, vAlpha);
   }
 }`;
 
@@ -529,9 +576,12 @@ function updateParticles(dt,eye){
     if(k<0.5){ // pluie
       pvel[i*3+1]=-16-Math.abs(Math.sin(i*3.7))*8;
       pvel[i*3]=Math.sin(i*1.3)*0.8; pvel[i*3+2]=Math.cos(i*2.1)*0.8;
-    } else {   // neige
+    } else if(k<1.5){ // neige
       pvel[i*3+1]=-1.0-((i*7)%10)/12;
       pvel[i*3]=Math.sin(i*1.7+uTime*0.001)*0.6; pvel[i*3+2]=Math.cos(i*2.9)*0.6;
+    } else {          // luciole : dérive lente près du sol
+      pvel[i*3+1]=Math.sin(uTime*0.02+i)*0.25;
+      pvel[i*3]=Math.sin(i*1.7+uTime*0.01)*0.5; pvel[i*3+2]=Math.cos(i*2.9+uTime*0.013)*0.5;
     }
     ppos[i*3]+=pvel[i*3]*dt; ppos[i*3+1]+=pvel[i*3+1]*dt; ppos[i*3+2]+=pvel[i*3+2]*dt;
     // recyclage dans une boîte autour de la caméra
@@ -607,6 +657,7 @@ function frame(){
   gl.viewport(0,0,SW,SW); gl.clearColor(1,1,1,1); gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
   gl.enable(gl.DEPTH_TEST); gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK);
   drawMesh(pShadow,sProj,sView);
+  gl.disable(gl.CULL_FACE);
 
   /* uniforms scène */
   gl.useProgram(pScene);
@@ -621,6 +672,8 @@ function frame(){
   gl.uniform1f(gl.getUniformLocation(pScene,'uAmbMul'),cur.amb);
   gl.uniformMatrix4fv(gl.getUniformLocation(pScene,'uShadowVP'),false,shadowVP);
   gl.uniform2f(gl.getUniformLocation(pScene,'uShadowOff'),1/SW,1/SW);
+  gl.uniform3fv(gl.getUniformLocation(pScene,'uLanterns'),LANTW);
+  gl.uniform1f(gl.getUniformLocation(pScene,'uCloud'),cur.cloud);
   bindTex(0,SHADOW.t,'uShadow',pScene);
 
   /* réflexion planaire */
@@ -675,6 +728,8 @@ function frame(){
   gl.uniform1f(gl.getUniformLocation(pPart,'uPx'),h*0.9);
   gl.uniform1f(gl.getUniformLocation(pPart,'uRainAmt'),cur.rain);
   gl.uniform1f(gl.getUniformLocation(pPart,'uSnowAmt'),cur.snow);
+  gl.uniform1f(gl.getUniformLocation(pPart,'uNight'),1-dayF);
+  gl.uniform1f(gl.getUniformLocation(pPart,'uTime'),uTime);
   gl.depthMask(false);
   gl.bindBuffer(gl.ARRAY_BUFFER,pvbo);
   const aPos=gl.getAttribLocation(pPart,'aPos'); gl.enableVertexAttribArray(aPos);
