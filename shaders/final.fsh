@@ -8,22 +8,22 @@
 // ============================================================
 
 // --- Ombres ---
-#define SHADOW_MAP_RES 4096 // 1024, 2048, 4096, 8192
-#define SHADOW_SAMPLES 24 // 4, 8, 16, 24, 32, 48, 64
+#define SHADOW_MAP_RES 2048 // 1024, 2048, 4096, 8192
+#define SHADOW_SAMPLES 16 // 4, 8, 16, 24, 32, 48, 64
 #define SHADOW_PENUMBRA 2.0 // 0.5, 1.0, 1.5, 2.0, 3.0, 4.0
 
 // --- Reflets screen-space (SSR) ---
-#define SSR_STEPS 64 // 16, 32, 48, 64, 96, 128
+#define SSR_STEPS 32 // 16, 32, 48, 64, 96, 128
 #define SSR_THICKNESS 0.15 // 0.05, 0.10, 0.15, 0.25, 0.40
 
 // --- Occlusion ambiante (SSAO) ---
-#define SSAO_SAMPLES 16 // 4, 8, 16, 24, 32
+#define SSAO_SAMPLES 8 // 4, 8, 16, 24, 32
 #define SSAO_RADIUS 1.5 // 0.5, 1.0, 1.5, 2.0, 3.0
 #define SSAO_STRENGTH 1.2 // 0.0, 0.5, 1.0, 1.2, 1.6, 2.0
 
 // --- Brouillard volumetrique / rayons de soleil ---
-#define VOL_SAMPLES 64 // 16, 32, 64, 96, 128
-#define GODRAYS 1 // 0, 1
+#define VOL_SAMPLES 32 // 16, 32, 64, 96, 128
+#define GODRAYS 0 // 0, 1
 #define FOG_DENSITY 0.012 // 0.0, 0.004, 0.008, 0.012, 0.02, 0.04, 0.08
 
 // --- Eau / ciel / atmosphere ---
@@ -54,7 +54,7 @@
 #define SATURATION 1.12 // 0.8, 0.95, 1.0, 1.12, 1.25, 1.5
 #define TEMPERATURE 0.0 // -0.15, -0.08, 0.0, 0.08, 0.15
 #define VIGNETTE 0.32 // 0.0, 0.15, 0.32, 0.5, 0.7
-#define DOF 1 // 0, 1
+#define DOF 0 // 0, 1
 #define DOF_STRENGTH 0.6 // 0.0, 0.3, 0.6, 1.0
 #define AUTO_FOCUS 1 // 0, 1
 #define FOCUS_DISTANCE 12.0 // 4.0, 8.0, 12.0, 20.0, 40.0
@@ -319,7 +319,8 @@ vec3 depthOfField(vec2 uv, float coc) {
 
 // Lens flare solaire : halo + fantomes le long de l'axe soleil-centre.
 vec3 lensFlare(vec2 uv, float dayF) {
-    vec4 sc = gbufferProjection * vec4(normalize(sunPosition), 1.0);
+    vec3 sunDirSafe = sunPosition + vec3(1e-6);
+    vec4 sc = gbufferProjection * vec4(normalize(sunDirSafe), 1.0);
     vec2 sunUv = sc.xy / sc.w * 0.5 + 0.5;
     vec2 axis = sunUv - 0.5;
     float vis = smoothstep(1.25, 0.4, length((uv - sunUv) * vec2(aspectRatio, 1.0)));
