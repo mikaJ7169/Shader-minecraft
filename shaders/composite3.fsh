@@ -341,12 +341,12 @@ void main() {
 
     vec3 skyAmb = mix(vec3(0.025, 0.035, 0.075), vec3(0.30, 0.40, 0.62), dayF) * AMBIENT_INTENSITY;
     vec3 groundAmb = mix(vec3(0.012, 0.010, 0.008), vec3(0.10, 0.085, 0.065), dayF) * AMBIENT_INTENSITY;
-    vec3 ambient = mix(groundAmb, skyAmb, n.y * 0.5 + 0.5) * (0.25 + 0.75 * lm.g) * ssao + vec3(0.006);
+    vec3 ambient = mix(groundAmb, skyAmb, n.y * 0.5 + 0.5) * (0.25 + 0.75 * lm.g) * ssao + vec3(0.025);
     vec3 blockLight = vec3(1.0, 0.52, 0.20) * (lm.r * lm.r * 1.6 + lm.r * 0.4) * TORCH_INTENSITY;
     if (FLICKER == 1) {
         blockLight *= mix(1.0, torchFlicker(wp, frameTime), lm.r);
     }
-    vec3 direct = lightCol * ndl * shadow * smoothstep(0.0, 0.35, lm.g);
+    vec3 direct = lightCol * ndl * shadow * max(smoothstep(0.0, 0.35, lm.g), 0.25);
     if (CLOUD_SHADOWS == 1) {
         float cn = fbm(wp.xz * 0.008 + vec2(frameTime * 0.010, frameTime * 0.003));
         float csh = mix(1.0, smoothstep(0.35, 0.75, cn), 0.65 * CLOUD_COVER);

@@ -302,7 +302,7 @@ void main() {
         vec4 clip = shadowProjection * (shadowModelView * vec4(wp, 1.0));
         clip.z -= bias;
         float dist = length(wp - cameraPosition);
-        shadow = luminance(getSoftShadow(clip, texcoord, SHADOW_PENUMBRA * (1.0 + dist * 0.01)));
+        shadow = max(luminance(getSoftShadow(clip, texcoord, SHADOW_PENUMBRA * (1.0 + dist * 0.01))), 0.08);
     }
     gl_FragData[0] = vec4(scene, 1.0);
     gl_FragData[1] = vec4(prevSsao, shadow, 0.0, 1.0);

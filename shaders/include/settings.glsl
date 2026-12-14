@@ -34,7 +34,7 @@
 
 // --- Lumiere ---
 #define SUN_INTENSITY 1.25 // 0.5, 0.8, 1.0, 1.25, 1.6, 2.0
-#define MOON_INTENSITY 0.35 // 0.1, 0.2, 0.35, 0.5, 0.8
+#define MOON_INTENSITY 0.5 // 0.1, 0.2, 0.35, 0.5, 0.8
 #define AMBIENT_INTENSITY 1.0 // 0.25, 0.5, 0.75, 1.0, 1.5, 2.0
 #define TORCH_INTENSITY 1.1 // 0.5, 0.8, 1.0, 1.1, 1.4, 1.8
 #define FLICKER 1 // 0, 1
