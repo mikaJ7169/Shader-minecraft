@@ -339,9 +339,9 @@ void main() {
     float ndl = max(dot(n, sunDirW), 0.0);
     vec3 wp = screenToWorld(texcoord, depth);
 
-    vec3 skyAmb = mix(vec3(0.025, 0.035, 0.075), vec3(0.30, 0.40, 0.62), dayF) * AMBIENT_INTENSITY;
-    vec3 groundAmb = mix(vec3(0.012, 0.010, 0.008), vec3(0.10, 0.085, 0.065), dayF) * AMBIENT_INTENSITY;
-    vec3 ambient = mix(groundAmb, skyAmb, n.y * 0.5 + 0.5) * (0.25 + 0.75 * lm.g) * ssao + vec3(0.025);
+    vec3 skyAmb = mix(vec3(0.060, 0.080, 0.150), vec3(0.30, 0.40, 0.62), dayF) * AMBIENT_INTENSITY;
+    vec3 groundAmb = mix(vec3(0.030, 0.026, 0.022), vec3(0.10, 0.085, 0.065), dayF) * AMBIENT_INTENSITY;
+    vec3 ambient = mix(groundAmb, skyAmb, n.y * 0.5 + 0.5) * (0.25 + 0.75 * lm.g) * max(ssao, 0.30) + vec3(0.04);
     vec3 blockLight = vec3(1.0, 0.52, 0.20) * (lm.r * lm.r * 1.6 + lm.r * 0.4) * TORCH_INTENSITY;
     if (FLICKER == 1) {
         blockLight *= mix(1.0, torchFlicker(wp, frameTime), lm.r);
