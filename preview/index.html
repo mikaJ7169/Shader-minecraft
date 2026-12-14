@@ -1,0 +1,798 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Mistral Ultra Shaders — aperçu du rendu (1.21.1)</title>
+<style>
+  html,body{margin:0;height:100%;background:#0b0e14;color:#dfe6f0;font:14px/1.4 system-ui,sans-serif;overflow:hidden}
+  #c{position:absolute;inset:0;width:100%;height:100%;display:block;cursor:grab}
+  #ui{position:absolute;top:10px;left:10px;background:rgba(10,14,22,.78);border:1px solid #2a3550;border-radius:10px;padding:12px 14px;backdrop-filter:blur(6px)}
+  #ui h1{font-size:14px;margin:0 0 8px;color:#9fc1ff}
+  #ui label{display:block;margin:3px 0;user-select:none}
+  #ui input[type=range]{width:150px;vertical-align:middle}
+  #ui select{background:#141b2c;color:#dfe6f0;border:1px solid #2a3550;border-radius:6px;padding:2px 6px}
+  #hint{position:absolute;bottom:8px;left:12px;color:#8b96ad;font-size:12px}
+  #fps{position:absolute;bottom:8px;right:12px;color:#8b96ad;font:12px monospace}
+  #err{position:absolute;top:10px;right:10px;max-width:45%;max-height:60%;overflow:auto;background:rgba(60,10,10,.9);
+       border:1px solid #a33;border-radius:8px;padding:10px 12px;color:#ffb0b0;font:12px/1.4 monospace;white-space:pre-wrap;display:none}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="ui">
+  <h1>Mistral Ultra Shaders — aperçu</h1>
+  <label>Météo :
+    <select id="weather">
+      <option value="auto" selected>Auto (cycle)</option>
+      <option value="clear">Clair</option>
+      <option value="cloudy">Nuageux</option>
+      <option value="rain">Pluie</option>
+      <option value="snow">Neige</option>
+      <option value="storm">Orage</option>
+    </select>
+  </label>
+  <label><input type="checkbox" id="godrays" checked> Rayons de soleil (god rays)</label>
+  <label><input type="checkbox" id="shadows" checked> Ombres douces (PCF)</label>
+  <label><input type="checkbox" id="bloom" checked> Bloom HDR</label>
+  <label><input type="checkbox" id="reflect" checked> Réflexions de l'eau</label>
+  <label><input type="checkbox" id="aurora" checked> Aurores boréales (nuit)</label>
+  <label>Heure : <input type="range" id="tod" min="0" max="24" step="0.1" value="10.5"> <span id="todv">10.5</span>h</label>
+</div>
+<div id="hint">Glisser : orbite — molette : zoom — la météo change toute seule en mode Auto</div>
+<div id="fps"></div>
+<div id="err"></div>
+<script>
+"use strict";
+/* ============================================================
+   Aperçu WebGL du rendu visé par le pack OptiFine 1.21.1 :
+   terrain voxel, ombres douces, god rays, eau (réflexion planaire,
+   réfraction, écume, caustiques), bloom, ACES, aurores, météo
+   (clair/nuageux/pluie/neige/orage), mouillage du sol, gouttes sur
+   l'objectif, brouillard, éclairs.
+   ============================================================ */
+const canvas = document.getElementById('c');
+const gl = canvas.getContext('webgl', {antialias:false, preserveDrawingBuffer:false});
+if (!gl) { document.body.innerHTML = '<p style="padding:2em">WebGL indisponible.</p>'; throw 0; }
+gl.getExtension('OES_element_index_uint');
+
+/* ---------- maths ---------- */
+function perspective(fovy, asp, n, f){const t=1/Math.tan(fovy/2),d=1/(n-f);
+  return [t/asp,0,0,0, 0,t,0,0, 0,0,(f+n)*d,-1, 0,0,2*f*n*d,0];}
+function lookAt(e,c,u){let zx=e[0]-c[0],zy=e[1]-c[1],zz=e[2]-c[2];
+  let zl=Math.hypot(zx,zy,zz); zx/=zl;zy/=zl;zz/=zl;
+  let xx=u[1]*zz-u[2]*zy, xy=u[2]*zx-u[0]*zz, xz=u[0]*zy-u[1]*zx;
+  let xl=Math.hypot(xx,xy,xz); xx/=xl;xy/=xl;xz/=xl;
+  const yx=zy*xz-zz*xy, yy=zz*xx-zx*xz, yz=zx*xy-zy*xx;
+  return [xx,yx,zx,0, xy,yy,zy,0, xz,yz,zz,0,
+    -(xx*e[0]+xy*e[1]+xz*e[2]), -(yx*e[0]+yy*e[1]+yz*e[2]), -(zx*e[0]+zy*e[1]+zz*e[2]),1];}
+function mul(a,b){const o=new Array(16).fill(0);
+  for(let c=0;c<4;c++)for(let r=0;r<4;r++)for(let k=0;k<4;k++)o[c*4+r]+=a[k*4+r]*b[c*4+k];
+  return o;}
+function ortho(l,r,b,t,n,f){return [2/(r-l),0,0,0, 0,2/(t-b),0,0, 0,0,-2/(f-n),0, -(r+l)/(r-l),-(t+b)/(t-b),-(f+n)/(f-n),1];}
+function invertRigid(m){
+  return [m[0],m[4],m[8],0, m[1],m[5],m[9],0, m[2],m[6],m[10],0,
+    -(m[0]*m[12]+m[1]*m[13]+m[2]*m[14]),
+    -(m[4]*m[12]+m[5]*m[13]+m[6]*m[14]),
+    -(m[8]*m[12]+m[9]*m[13]+m[10]*m[14]),1];}
+
+/* ---------- bruit ---------- */
+function hash(x,y){const s=Math.sin(x*127.1+y*311.7)*43758.5453;return s-Math.floor(s);}
+function vnoise(x,y){const xi=Math.floor(x),yi=Math.floor(y),xf=x-xi,yf=y-yi;
+  const u=xf*xf*(3-2*xf),v=yf*yf*(3-2*yf);
+  return hash(xi,yi)*(1-u)*(1-v)+hash(xi+1,yi)*u*(1-v)+hash(xi,yi+1)*(1-u)*v+hash(xi+1,yi+1)*u*v;}
+function fbm(x,y){let a=0.5,s=0,f=1;for(let i=0;i<5;i++){s+=a*vnoise(x*f,y*f);f*=2.03;a*=0.5;}return s;}
+
+/* ---------- scène ---------- */
+const N=44, WL=6.5;
+const H=new Float32Array(N*N);
+for(let x=0;x<N;x++)for(let z=0;z<N;z++){
+  let h=fbm(x*0.09,z*0.09)*10+fbm(x*0.23+9,z*0.23+9)*4;
+  const d=Math.hypot(x-N/2,z-N/2);
+  h+=Math.max(0,(d-16))*0.35;
+  H[x*N+z]=Math.max(1,Math.floor(h));
+}
+const trees=[];
+for(let i=0;i<7;i++){const x=4+Math.floor(hash(i,3)*(N-8)), z=4+Math.floor(hash(i,7)*(N-8));
+  if(H[x*N+z]>WL+0.5) trees.push([x,z]);}
+const lanterns=[[8,9],[20,30],[33,12]];
+
+const pos=[],nrm=[],col=[],emi=[],idx=[];
+function quad(a,b,c,d,n,rgb,e){
+  const b0=pos.length/3;
+  for(const p of [a,b,c,d]){pos.push(...p);nrm.push(...n);col.push(...rgb);emi.push(e);}
+  idx.push(b0,b0+1,b0+2, b0,b0+2,b0+3);
+}
+const GRASS=[0.36,0.62,0.25],DIRT=[0.45,0.33,0.22],STONE=[0.52,0.52,0.55],
+      SAND=[0.76,0.70,0.50],TRUNK=[0.35,0.24,0.14],LEAF=[0.22,0.48,0.18],
+      LANT=[1.0,0.72,0.25];
+function block(x,y,z,rgb,e){
+  const x0=x,x1=x+1,y0=y,y1=y+1,z0=z,z1=z+1;
+  quad([x0,y1,z0],[x0,y1,z1],[x1,y1,z1],[x1,y1,z0],[0,1,0],rgb,e);
+  quad([x0,y0,z1],[x0,y0,z0],[x1,y0,z0],[x1,y0,z1],[0,-1,0],rgb,e);
+  quad([x1,y0,z0],[x1,y1,z0],[x1,y1,z1],[x1,y0,z1],[1,0,0],rgb,e);
+  quad([x0,y0,z1],[x0,y1,z1],[x0,y1,z0],[x0,y0,z0],[-1,0,0],rgb,e);
+  quad([x0,y0,z1],[x1,y0,z1],[x1,y1,z1],[x0,y1,z1],[0,0,1],rgb,e);
+  quad([x1,y0,z0],[x0,y0,z0],[x0,y1,z0],[x1,y1,z0],[0,0,-1],rgb,e);
+}
+for(let x=0;x<N;x++)for(let z=0;z<N;z++){
+  const h=H[x*N+z];
+  for(let y=0;y<h;y++){
+    let rgb=STONE;
+    if(y===h-1) rgb = h<=WL+1?SAND:GRASS; else if(y>=h-3) rgb=DIRT;
+    block(x,y,z,rgb,0);
+  }
+}
+for(const [x,z] of trees){
+  const h=H[x*N+z];
+  for(let y=h;y<h+4;y++) block(x,y,z,TRUNK,0);
+  for(let dx=-2;dx<=2;dx++)for(let dz=-2;dz<=2;dz++)for(let dy=0;dy<2;dy++){
+    if(Math.abs(dx)+Math.abs(dz)+dy<4 && !(dx===0&&dz===0&&dy===0))
+      block(x+dx,h+3+dy,z+dz,LEAF,0);
+  }
+}
+for(const [x,z] of lanterns){const h=H[x*N+z]; block(x,h,z,LANT,1); block(x,h-1,z,TRUNK,0);}
+
+// touffes d'herbe et fleurs (petites croix de quads au sol)
+const LANTW=new Float32Array(lanterns.flatMap(([x,z])=>{const h=H[x*N+z];return [x+0.5,h+0.5,z+0.5];}));
+const TUFT=[0.30,0.55,0.20];
+const FLOWERS=[[0.85,0.20,0.20],[0.95,0.85,0.25],[0.92,0.92,0.95],[0.75,0.40,0.85]];
+for(let i=0;i<170;i++){
+  const x=Math.floor(hash(i,1.3)*N), z=Math.floor(hash(i,7.7)*N);
+  const h=H[x*N+z];
+  if(h<=WL+1) continue;
+  const cx=x+0.2+hash(i,3.1)*0.6, cz=z+0.2+hash(i,5.7)*0.6;
+  const fc=FLOWERS[Math.floor(hash(i,11.3)*FLOWERS.length)%FLOWERS.length];
+  const cr=hash(i,9.2)>0.72?fc:TUFT;
+  const s=0.10+hash(i,13.7)*0.10, hh=0.30+s;
+  quad([cx-s,h+0.01,cz],[cx-s,h+hh,cz],[cx+s,h+hh,cz],[cx+s,h+0.01,cz],[0,1,0],cr,0);
+  quad([cx,h+0.01,cz-s],[cx,h+hh,cz-s],[cx,h+hh,cz+s],[cx,h+0.01,cz+s],[0,1,0],cr,0);
+}
+
+const vbo={};
+vbo.pos=gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER,vbo.pos);
+gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(pos),gl.STATIC_DRAW);
+vbo.nrm=gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER,vbo.nrm);
+gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(nrm),gl.STATIC_DRAW);
+vbo.col=gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER,vbo.col);
+gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(col),gl.STATIC_DRAW);
+vbo.emi=gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER,vbo.emi);
+gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(emi),gl.STATIC_DRAW);
+vbo.idx=gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,vbo.idx);
+gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,new Uint32Array(idx),gl.STATIC_DRAW);
+const NIDX=idx.length;
+
+// heightmap en texture (écume + flaques)
+const htex=gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D,htex);
+const hbytes=new Uint8Array(N*N);
+for(let i=0;i<N*N;i++) hbytes[i]=Math.max(0,Math.min(255,Math.round(H[i]/32*255)));
+gl.texImage2D(gl.TEXTURE_2D,0,gl.LUMINANCE,N,N,0,gl.LUMINANCE,gl.UNSIGNED_BYTE,hbytes);
+gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+
+// maillage eau
+const wbo=gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER,wbo);
+gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([0,WL,0, N,WL,0, N,WL,N, 0,WL,N]),gl.STATIC_DRAW);
+
+// particules (pluie / neige) — positions mises à jour côté CPU
+const NP=1400;
+const ppos=new Float32Array(NP*3), pvel=new Float32Array(NP*3), pkind=new Float32Array(NP);
+const pvbo=gl.createBuffer();
+for(let i=0;i<NP;i++){ pkind[i]=i%3; }
+
+/* ---------- météo ---------- */
+const WEATHER={
+  clear:{label:'Clair',  rain:0.0, snow:0.0, fog:0.006, cloud:0.15, sun:1.0,  amb:1.0,  storm:0.0},
+  cloudy:{label:'Nuageux',rain:0.0, snow:0.0, fog:0.016, cloud:0.55, sun:0.55, amb:0.8,  storm:0.0},
+  rain:{label:'Pluie',   rain:1.0, snow:0.0, fog:0.030, cloud:0.85, sun:0.30, amb:0.65, storm:0.0},
+  snow:{label:'Neige',   rain:0.0, snow:1.0, fog:0.026, cloud:0.70, sun:0.45, amb:0.85, storm:0.0},
+  storm:{label:'Orage',  rain:1.0, snow:0.0, fog:0.045, cloud:0.95, sun:0.12, amb:0.45, storm:1.0},
+};
+const WORDER=['clear','cloudy','rain','storm','snow','cloudy'];
+let wIdx=0, wBlend=1.0; // transition douce entre deux météos
+const cur={rain:0,snow:0,fog:0.006,cloud:0.15,sun:1.0,amb:1.0,storm:0,wet:0,lightning:0};
+function targetWeather(){ const sel=document.getElementById('weather').value;
+  return sel==='auto' ? WORDER[Math.floor(performance.now()/20000)%WORDER.length] : sel; }
+
+/* ---------- shaders ---------- */
+function sh(type,src){const s=gl.createShader(type);gl.shaderSource(s,src);gl.compileShader(s);
+  if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw gl.getShaderInfoLog(s)+'\n'+src; return s;}
+function prog(vs,fs){const p=gl.createProgram();gl.attachShader(p,sh(gl.VERTEX_SHADER,vs));
+  gl.attachShader(p,sh(gl.FRAGMENT_SHADER,fs));gl.linkProgram(p);
+  if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw gl.getProgramInfoLog(p); return p;}
+
+const VS_MESH=`
+attribute vec3 aPos;attribute vec3 aNrm;attribute vec3 aCol;attribute float aEmi;
+uniform mat4 uProj,uView;
+varying vec3 vN; varying vec3 vC; varying float vE; varying vec3 vW;
+void main(){ vN=aNrm; vC=aCol; vE=aEmi; vW=aPos;
+  gl_Position=uProj*uView*vec4(aPos,1.0); }`;
+
+const FS_SHADOW=`precision mediump float; void main(){ float d=gl_FragCoord.z; gl_FragColor=vec4(d,d,d,1.0); }`;
+
+const FS_SCENE=`
+precision mediump float;
+varying vec3 vN; varying vec3 vC; varying float vE; varying vec3 vW;
+uniform vec3 uSunDir; uniform highp vec3 uCam; uniform sampler2D uShadow; uniform vec2 uShadowOff;
+uniform vec3 uLanterns[3];
+uniform float uDay; uniform float uTime; uniform float uFog; uniform float uWet; uniform float uLightning; uniform float uSunMul; uniform float uAmbMul; uniform float uCloud;
+uniform mat4 uShadowVP;
+float hash(vec2 p){ vec3 p3=fract(vec3(p.xyx)*0.1031); p3+=dot(p3,p3.yzx+33.33); return fract((p3.x+p3.y)*p3.z); }
+float snoise(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*(3.0-2.0*f);
+  return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y); }
+float fbm(vec2 p){ float v=0.0,a=0.5; mat2 r=mat2(0.8,0.6,-0.6,0.8);
+  for(int i=0;i<4;i++){ v+=a*snoise(p); p=r*p*2.02+vec2(3.1,7.7); a*=0.5; } return v; }
+float pcf(vec3 w){
+  vec4 sc=uShadowVP*vec4(w,1.0); vec2 uv=sc.xy/sc.w*0.5+0.5;
+  if(uv.x<0.0||uv.x>1.0||uv.y<0.0||uv.y>1.0) return 1.0;
+  float s=0.0; float z=sc.z/sc.w*0.5+0.5-0.0015;
+  for(int i=-1;i<=1;i++)for(int j=-1;j<=1;j++)
+    s+=step(z, texture2D(uShadow, uv+vec2(float(i),float(j))*uShadowOff).r);
+  return s/9.0;
+}
+float caust(vec2 p,float t){
+  float c=0.0;
+  c+=pow(clamp(1.0-abs(sin(p.x*2.1+t*0.7)*sin(p.y*1.7-t*0.5))*2.0,0.0,1.0),6.0);
+  c+=pow(clamp(1.0-abs(sin((p.x+p.y)*3.0-t*0.6))*2.0,0.0,1.0),8.0);
+  return clamp(c*1.4,0.0,1.0);
+}
+void main(){
+  vec3 n=normalize(vN);
+  float sh = uDay>0.02 ? pcf(vW) : 1.0;
+  vec3 sunC = mix(vec3(0.25,0.35,0.75), vec3(1.0,0.82,0.58), uDay) * (2.6*uDay+0.25);
+  sunC *= uSunMul;
+  float ndl=max(dot(n,uSunDir),0.0)*sh;
+  // ombres projetées des nuages (fbm procédural sur la position monde)
+  float cn=fbm(vW.xz*0.006 + vec2(uTime*0.004, uTime*0.0013));
+  float csh=mix(1.0, smoothstep(1.0-uCloud, 1.0-uCloud+0.3, cn), 0.75*uCloud);
+  ndl*=csh;
+  vec3 amb=mix(vec3(0.05,0.06,0.12), vec3(0.38,0.45,0.63), uDay)*(0.5+0.5*n.y)*uAmbMul;
+  amb += vec3(0.55,0.6,0.75)*uLightning*0.8;
+  sunC += vec3(0.9,0.95,1.0)*uLightning*1.5;
+  // variation de teinte par bloc + assombrissement des pentes
+  float v=0.88+0.24*hash(floor(vW.xz));
+  vec3 albedo=vC*v;
+  albedo *= mix(vec3(1.0), vec3(0.45,0.5,0.6), uWet);            // sol mouillé : plus sombre
+  vec3 col=albedo*(sunC*ndl+amb);
+  // lanternes : vraies sources ponctuelles chaudes
+  for(int i=0;i<3;i++){
+    vec3 L=uLanterns[i];
+    float d=distance(vW,L);
+    float att=1.0/(1.0+d*d*0.06);
+    float flick=0.85+0.15*sin(uTime*0.7+float(i)*2.1);
+    col+=albedo*vec3(1.0,0.58,0.22)*att*2.4*flick;
+  }
+  col += albedo * sunC * ndl * uWet * 0.35;                      // reflet spéculaire mouillé
+  if(vE>0.5) col=vC*(2.6+0.8*uLightning);
+  if(vW.y < ${WL.toFixed(1)} && uDay>0.02)
+    col += vec3(0.3,0.75,0.85)*caust(vW.xz,uTime)*ndl*1.2;
+  float dist=length(vW-uCam);
+  float fog=smoothstep(30.0, 30.0+uFog*2600.0, dist)*(0.65-0.4*uDay);
+  vec3 fogC=mix(vec3(0.03,0.04,0.09), vec3(0.55,0.66,0.83), uDay);
+  fogC=mix(fogC, vec3(0.32,0.36,0.44), 1.0-uSunMul);              // brouillard grisâtre par mauvais temps
+  col=mix(col,fogC,clamp(fog,0.0,0.9));
+  gl_FragColor=vec4(col,1.0);
+}`;
+
+const VS_SKY=`
+attribute vec2 aPos; varying vec2 vP; void main(){ vP=aPos; gl_Position=vec4(aPos,0.9999,1.0); }`;
+const FS_SKY=`
+precision mediump float; varying vec2 vP;
+uniform mat4 uInvVP; uniform vec3 uSunDir; uniform float uDay; uniform float uTime; uniform float uAurora;
+uniform highp vec3 uCamPos; uniform float uCloud; uniform float uSunMul; uniform float uLightning;
+float h12(vec2 p){ vec3 p3=fract(vec3(p.xyx)*0.1031); p3+=dot(p3,p3.yzx+33.33); return fract((p3.x+p3.y)*p3.z); }
+float snoise(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*(3.0-2.0*f);
+  return mix(mix(h12(i),h12(i+vec2(1,0)),f.x),mix(h12(i+vec2(0,1)),h12(i+vec2(1,1)),f.x),f.y); }
+float fbm(vec2 p){ float v=0.0,a=0.5; for(int i=0;i<4;i++){v+=a*snoise(p); p*=2.03; a*=0.5;} return v; }
+void main(){
+  vec4 w=uInvVP*vec4(vP,1.0,1.0); vec3 dir=normalize(w.xyz/w.w - uCamPos);
+  float h=clamp(dir.y,0.0,1.0);
+  float sunEl=clamp(uSunDir.y,0.0,1.0);
+  // dégradé jour/nuit + teinte orangée au coucher/lever du soleil
+  vec3 zen=mix(vec3(0.004,0.008,0.02), vec3(0.10,0.32,0.72), uDay);
+  vec3 hor=mix(vec3(0.02,0.03,0.06), vec3(0.62,0.74,0.92), uDay);
+  float sunset=pow(1.0-sunEl,3.0)*uDay;
+  hor=mix(hor, vec3(0.95,0.45,0.20), sunset*0.8);
+  vec3 col=mix(hor,zen,pow(h,0.55));
+  col*= mix(1.0, 0.35+0.65*uSunMul, 1.0); // assombrissement météo
+  float s=max(dot(dir,uSunDir),0.0);
+  col+=vec3(1.0,0.75,0.45)*pow(s,700.0)*3.0*uDay*uSunMul;
+  col+=vec3(1.0,0.55,0.25)*pow(s,24.0)*0.45*uDay*uSunMul;
+  col+=vec3(0.9,0.5,0.3)*pow(s,3.0)*0.12*uDay*sunset*4.0;
+  // nuages fbm
+  vec2 cuv=vec2(atan(dir.x,dir.z), asin(clamp(dir.y,-1.0,1.0)))*3.0 + vec2(uTime*0.004, uTime*0.0013);
+  float cn=fbm(cuv*2.0);
+  float ca=smoothstep(1.0-uCloud, 1.0-uCloud+0.25, cn)*smoothstep(0.02,0.15,dir.y);
+  vec3 cloudCol=mix(vec3(0.10,0.11,0.15), vec3(1.05,1.05,1.1), uDay);
+  cloudCol*=0.35+0.65*uSunMul;
+  col=mix(col, cloudCol, ca*0.9);
+  // teinte orangée du couchant sur la horizon et les nuages
+  float se=clamp(uSunDir.y,0.0,1.0);
+  float ss=pow(1.0-se,3.0)*uDay;
+  col+=vec3(1.0,0.45,0.15)*ss*pow(max(1.0-h,0.0),3.0)*0.45;
+  col+=vec3(1.0,0.5,0.25)*ca*ss*pow(max(1.0-dir.y,0.0),2.0)*0.5;
+  float night=1.0-uDay;
+  if(dir.y>0.0){
+    vec2 uv=vec2(atan(dir.x,dir.z),asin(clamp(dir.y,-1.0,1.0)))*55.0;
+    vec2 cell=floor(uv); float hh=h12(cell);
+    if(hh>0.996){ vec2 sp=(vec2(h12(cell+0.3),h12(cell+0.7))-0.5);
+      float d=length(fract(uv)-0.5-sp);
+      float tw=0.6+0.4*sin(uTime*2.0+hh*80.0);
+      col+=vec3(0.85,0.9,1.0)*smoothstep(0.10,0.0,d)*tw*(hh-0.996)*250.0*night; }
+    // voie lactée
+    float az0=atan(dir.x,dir.z);
+    float mw=fbm(vec2(az0*3.0+10.0, dir.y*8.0));
+    col+=vec3(0.10,0.12,0.19)*smoothstep(0.55,0.9,mw)*night*0.6;
+  }
+  if(night>0.02 && dir.y>0.02 && uAurora>0.5){
+    float az=atan(dir.x,dir.z);
+    float band=fbm(vec2(az*2.2+uTime*0.02, dir.y*6.0-uTime*0.015));
+    float c2=smoothstep(0.45,0.75,band)*smoothstep(0.02,0.12,dir.y)*smoothstep(0.85,0.35,dir.y);
+    vec3 ac=mix(vec3(0.05,0.9,0.35), vec3(0.45,0.25,0.95), clamp(dir.y*2.2,0.0,1.0));
+    col+=ac*c2*(0.75+0.25*sin(dir.y*40.0+az*6.0+uTime*0.8))*night*0.55;
+  }
+  vec3 moonDir=-uSunDir; float md=max(dot(dir,moonDir),0.0);
+  col+=vec3(0.85,0.88,0.95)*smoothstep(0.9993,0.9998,md)*1.5*night;
+  col+=vec3(0.35,0.42,0.6)*pow(md,60.0)*0.10*night;
+  col+=vec3(0.75,0.8,0.95)*uLightning*0.7; // éclair illumine le ciel
+  gl_FragColor=vec4(col,1.0);
+}`;
+
+const VS_WATER=`
+attribute vec3 aPos; uniform mat4 uProj,uView; varying vec3 vW; varying float vDepth;
+uniform highp vec3 uCam;
+void main(){ vW=aPos; vDepth=length(aPos-uCam); gl_Position=uProj*uView*vec4(aPos,1.0); }`;
+const FS_WATER=`
+precision mediump float;
+varying vec3 vW; varying float vDepth; uniform highp vec3 uCam; uniform float uTime,uDay,uRain; uniform vec3 uSunDir;
+uniform mat4 uReflVP; uniform sampler2D uScene,uRefl,uHeight; uniform vec2 uPix;
+float h12(vec2 p){ vec3 p3=fract(vec3(p.xyx)*0.1031); p3+=dot(p3,p3.yzx+33.33); return fract((p3.x+p3.y)*p3.z); }
+float snoise(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*(3.0-2.0*f);
+  return mix(mix(h12(i),h12(i+vec2(1,0)),f.x),mix(h12(i+vec2(0,1)),h12(i+vec2(1,1)),f.x),f.y); }
+float wave(vec2 p,float t){
+  float w=sin(p.x*1.5+t*1.7)*0.35+sin(p.y*2.3-t*1.3)*0.25+sin((p.x+p.y)*3.1+t*2.1)*0.15;
+  w+=uRain*(snoise(p*7.0+vec2(t*3.0,-t*2.4))-0.5)*0.5; // gouttes de pluie : rides
+  return w;
+}
+void main(){
+  vec2 p=vW.xz;
+  float e=0.08;
+  float hL=wave(p-vec2(e,0),uTime),hR=wave(p+vec2(e,0),uTime);
+  float hD=wave(p-vec2(0,e),uTime),hU=wave(p+vec2(0,e),uTime);
+  vec3 n=normalize(vec3((hL-hR)*3.0, 2.0*e, (hD-hU)*3.0));
+  vec3 v=normalize(uCam-vW);
+  float fres=pow(1.0-max(dot(n,v),0.0),5.0)*0.85+0.06;
+  vec4 rc=uReflVP*vec4(vW,1.0); vec2 ruv=rc.xy/rc.w*0.5+0.5;
+  vec3 rdir=normalize(reflect(-v,n));
+  vec3 skyRefl=mix(vec3(0.55,0.68,0.85), vec3(0.08,0.25,0.6), clamp(rdir.y,0.0,1.0));
+  skyRefl+=vec3(1.0,0.7,0.4)*pow(max(dot(rdir,normalize(uSunDir)),0.0),350.0)*uDay*2.0;
+  bool inb = ruv.x>0.0&&ruv.x<1.0&&ruv.y>0.0&&ruv.y<1.0;
+  vec3 refl=inb ? texture2D(uRefl,ruv).rgb : skyRefl;
+  vec2 off=n.xz*0.03*clamp(vDepth*0.05,0.2,1.5);
+  vec3 refr=texture2D(uScene,gl_FragCoord.xy*uPix+off).rgb;
+  refr*=exp(-vec3(0.55,0.22,0.12)*1.2);
+  float shore=texture2D(uHeight, p/${N}.0+0.5).r*32.0;
+  float depth=max(${WL.toFixed(1)}-shore,0.0);
+  float foam=smoothstep(0.5,0.05,depth)*(0.6+0.4*sin(uTime*3.0+p.x*8.0));
+  foam+=uRain*0.25*smoothstep(0.6,0.0,snoise(p*5.0+uTime*2.0)); // écume de pluie
+  vec3 col=mix(refr,refl,clamp(fres,0.0,1.0));
+  col=mix(col,vec3(0.85,0.9,0.92),clamp(foam,0.0,1.0)*0.8);
+  col+=vec3(1.0,0.9,0.7)*pow(max(dot(reflect(-normalize(uSunDir),n),v),0.0),90.0)*uDay*0.8;
+  gl_FragColor=vec4(col,0.92);
+}`;
+
+const VS_PART=`
+attribute vec3 aPos; attribute float aKind;
+uniform mat4 uProj,uView; uniform float uPx; uniform float uRainAmt,uSnowAmt,uNight,uTime;
+varying float vKind; varying float vAlpha;
+void main(){
+  vKind=aKind;
+  vec4 cp=uProj*uView*vec4(aPos,1.0);
+  float dist=max(cp.w,0.1);
+  float sz; float al;
+  if(aKind<0.5){ sz=2.0+uRainAmt*2.0; al=uRainAmt; }
+  else if(aKind<1.5){ sz=3.0+uSnowAmt*3.0; al=uSnowAmt; }
+  else { sz=2.6; al=uNight*(0.35+0.65*abs(sin(uTime*0.05+aPos.x*3.0+aPos.z*7.0))); }
+  gl_PointSize = sz * uPx / dist;
+  vAlpha = al;
+  gl_Position=cp;
+}`;
+const FS_PART=`
+precision mediump float;
+varying float vKind; varying float vAlpha;
+void main(){
+  vec2 q=gl_PointCoord-0.5;
+  if(vKind<0.5){
+    float streak=smoothstep(0.25,0.05,abs(q.x))*smoothstep(0.5,0.1,abs(q.y));
+    gl_FragColor=vec4(vec3(0.65,0.72,0.85), streak*vAlpha*0.55);
+  } else if(vKind<1.5){
+    float d=length(q);
+    gl_FragColor=vec4(vec3(0.95,0.97,1.0), smoothstep(0.45,0.05,d)*vAlpha*0.85);
+  } else {
+    float d=length(q);
+    gl_FragColor=vec4(vec3(0.75,1.0,0.35)*smoothstep(0.4,0.05,d)*1.8, vAlpha);
+  }
+}`;
+
+const VS_POST=`attribute vec2 aPos; varying vec2 vUv; void main(){ vUv=aPos*0.5+0.5; gl_Position=vec4(aPos,0.0,1.0); }`;
+const FS_BRIGHT=`precision mediump float; varying vec2 vUv; uniform sampler2D uTex; uniform float uTh;
+void main(){ vec3 c=texture2D(uTex,vUv).rgb; float l=dot(c,vec3(0.2126,0.7152,0.0722));
+  gl_FragColor=vec4(c*smoothstep(uTh,uTh+0.8,l),1.0); }`;
+const FS_BLUR=`precision mediump float; varying vec2 vUv; uniform sampler2D uTex; uniform vec2 uDir;
+void main(){ vec2 px=uDir;
+  vec3 s=texture2D(uTex,vUv).rgb*0.227027;
+  s+=(texture2D(uTex,vUv+px*1.3846).rgb+texture2D(uTex,vUv-px*1.3846).rgb)*0.316216;
+  s+=(texture2D(uTex,vUv+px*3.2308).rgb+texture2D(uTex,vUv-px*3.2308).rgb)*0.070270;
+  gl_FragColor=vec4(s,1.0); }`;
+const FS_GOD=`
+precision mediump float; varying vec2 vUv;
+uniform sampler2D uShadow; uniform mat4 uProj,uInvView; uniform vec3 uSunDir; uniform highp vec3 uCam;
+uniform float uDay; uniform float uSunMul; uniform mat4 uShadowVP;
+void main(){
+  vec3 dir=normalize((uInvView*vec4(vUv*2.0-1.0,1.0,1.0)).xyz - uCam);
+  float cosT=dot(dir,uSunDir);
+  float w=0.0;
+  if(cosT>0.15){
+    vec3 p=uCam+dir*8.0;
+    for(int i=0;i<40;i++){
+      p+=dir*(2.0+float(i)*0.15);
+      vec4 sc=uShadowVP*vec4(p,1.0); vec2 suv=sc.xy/sc.w*0.5+0.5;
+      float lit=1.0;
+      if(suv.x>0.0&&suv.x<1.0&&suv.y>0.0&&suv.y<1.0){
+        float z=sc.z/sc.w*0.5+0.5;
+        lit=step(z-0.002, texture2D(uShadow,suv).r);
+      }
+      w+=lit*(1.0-float(i)/40.0);
+    }
+    w/=40.0;
+  }
+  gl_FragColor=vec4(vec3(1.0,0.85,0.6)*w*0.55*max(uDay,0.0)*uSunMul*max(cosT,0.0),1.0);
+}`;
+const FS_COMP=`
+precision mediump float; varying vec2 vUv;
+uniform sampler2D uScene,uBloom,uShadow,uGod; uniform vec2 uPix; uniform vec3 uSunDir,uSunView;
+uniform highp vec3 uCam;
+uniform float uDay,uTime,uGodOn,uBloomOn,uRainAmt,uLightning;
+float hash(vec2 p){ vec3 p3=fract(vec3(p.xyx)*0.1031); p3+=dot(p3,p3.yzx+33.33); return fract((p3.x+p3.y)*p3.z); }
+float h22(vec2 p){ return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }
+vec3 aces(vec3 x){ x*=0.6; return clamp((x*(2.51*x+0.03))/(x*(2.43*x+0.59)+0.14),0.0,1.0); }
+void main(){
+  vec2 uv=vUv; vec2 d=uv-0.5; float r2=dot(d,d);
+  vec2 ca=d/max(length(d),1e-5)*0.0022*(1.0+r2*6.0)*0.35;
+  vec3 col;
+  col.r=texture2D(uScene,clamp(uv+ca,0.001,0.999)).r;
+  col.g=texture2D(uScene,uv).g;
+  col.b=texture2D(uScene,clamp(uv-ca,0.001,0.999)).b;
+  col+=texture2D(uBloom,uv).rgb*(uBloomOn>0.5?0.35:0.0);
+  if(uGodOn>0.5) col+=texture2D(uGod,uv).rgb;
+  col+=vec3(0.8,0.85,1.0)*uLightning*0.35; // éclair : flash global
+  // gouttes de pluie sur l'objectif
+  if(uRainAmt>0.02){
+    vec2 g=uv*vec2(160.0,90.0)+vec2(uTime*3.0,uTime*7.0);
+    vec2 cell=floor(g); vec2 f=fract(g)-0.5;
+    float h=h22(cell);
+    vec2 drop=(vec2(h22(cell+0.37),h22(cell+0.71))-0.5)*0.6;
+    float dd=length(f-drop);
+    float m=smoothstep(0.42,0.12,dd)*step(0.62,h);
+    vec2 off=(f-drop+1e-5)*m*0.008;
+    vec3 dropCol=texture2D(uScene,clamp(uv+off,0.001,0.999)).rgb;
+    col=mix(col,dropCol*uRainAmt*1.2+vec3(0.02), m*uRainAmt);
+  }
+  col*=1.05;
+  col=aces(col); col=pow(max(col,vec3(0.0)),vec3(1.0/2.2));
+  float l=dot(col,vec3(0.2126,0.7152,0.0722));
+  col=mix(vec3(l),col,1.12);
+  col=(col-0.5)*1.06+0.5;
+  vec2 sunUv2=uSunView.xy/uSunView.z*0.5+0.5;
+  col+=vec3(1.0,0.85,0.6)*pow(max(dot(normalize(vUv-0.5+1e-5),normalize(sunUv2-0.5+1e-5)),0.0),3.0)*0.05*uDay;
+  col+=vec3(1.0,0.75,0.45)*smoothstep(0.3,0.0,length(vUv-sunUv2))*0.10*uDay;
+  col*=1.0-0.32*smoothstep(0.35,1.1,length(d)*1.6);
+  col+=(hash(gl_FragCoord.xy+uTime)-0.5)/255.0;
+  gl_FragColor=vec4(clamp(col,0.0,1.0),1.0);
+}`;
+
+/* ---------- programmes ---------- */
+const pShadow=prog(VS_MESH,FS_SHADOW);
+const pScene=prog(VS_MESH,FS_SCENE);
+const pSky=prog(VS_SKY,FS_SKY);
+const pWater=prog(VS_WATER,FS_WATER);
+const pPart=prog(VS_PART,FS_PART);
+const pBright=prog(VS_POST,FS_BRIGHT);
+const pBlur=prog(VS_POST,FS_BLUR);
+const pComp=prog(VS_POST,FS_COMP);
+const pGod=prog(VS_POST,FS_GOD);
+
+const quadBO=gl.createBuffer();
+gl.bindBuffer(gl.ARRAY_BUFFER,quadBO);
+gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1, 3,-1, -1,3]),gl.STATIC_DRAW);
+
+/* ---------- cibles ---------- */
+function makeTarget(w,h,depth){
+  const t=gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D,t);
+  gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,w,h,0,gl.RGBA,gl.UNSIGNED_BYTE,null);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+  const fb=gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER,fb);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,t,0);
+  let rb=null;
+  if(depth){ rb=gl.createRenderbuffer(); gl.bindRenderbuffer(gl.RENDERBUFFER,rb);
+    gl.renderbufferStorage(gl.RENDERBUFFER,gl.DEPTH_COMPONENT16,w,h);
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER,gl.DEPTH_ATTACHMENT,gl.RENDERBUFFER,rb); }
+  const st=gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+  gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+  if (st!==gl.FRAMEBUFFER_COMPLETE) throw new Error('FBO incomplete: '+st);
+  return {fb,t,rb,w,h};
+}
+function makeShadowTarget(w,h){
+  const t=gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D,t);
+  gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,w,h,0,gl.RGBA,gl.UNSIGNED_BYTE,null);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+  const rb=gl.createRenderbuffer(); gl.bindRenderbuffer(gl.RENDERBUFFER,rb);
+  gl.renderbufferStorage(gl.RENDERBUFFER,gl.DEPTH_COMPONENT16,w,h);
+  const fb=gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER,fb);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,t,0);
+  gl.framebufferRenderbuffer(gl.FRAMEBUFFER,gl.DEPTH_ATTACHMENT,gl.RENDERBUFFER,rb);
+  const st=gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+  gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+  if (st!==gl.FRAMEBUFFER_COMPLETE) throw new Error('shadow FBO incomplete: '+st);
+  return {fb,t,rb,w,h};
+}
+let SW=1024, SHADOW=makeShadowTarget(SW,SW);
+let sceneT, reflT, brightT, blurT, godT;
+function resize(){
+  const w=canvas.clientWidth|0, h=canvas.clientHeight|0;
+  if(canvas.width===w&&canvas.height===h&&sceneT) return;
+  canvas.width=w; canvas.height=h;
+  for(const t of [sceneT,reflT,brightT,blurT,godT]) if(t){gl.deleteFramebuffer(t.fb);gl.deleteTexture(t.t);if(t.rb)gl.deleteRenderbuffer(t.rb);}
+  sceneT=makeTarget(w,h,true); reflT=makeTarget(w/2|0,h/2|0,true);
+  brightT=makeTarget(w/2|0,h/2|0,false); blurT=makeTarget(w/2|0,h/2|0,false); godT=makeTarget(w,h,false);
+}
+window.addEventListener('resize',resize);
+
+/* ---------- caméra ---------- */
+let yaw=0.7, pitch=0.42, rad=46;
+let dragging=false,lx=0,ly=0;
+canvas.addEventListener('mousedown',e=>{dragging=true;lx=e.clientX;ly=e.clientY;});
+window.addEventListener('mouseup',()=>dragging=false);
+window.addEventListener('mousemove',e=>{if(!dragging)return;
+  yaw-=(e.clientX-lx)*0.005; pitch=Math.min(1.5,Math.max(0.05,pitch+(e.clientY-ly)*0.005)); lx=e.clientX;ly=e.clientY;});
+canvas.addEventListener('wheel',e=>{rad=Math.min(120,Math.max(12,rad+e.deltaY*0.03)); e.preventDefault();},{passive:false});
+
+const tod=document.getElementById('tod'), todv=document.getElementById('todv');
+tod.addEventListener('input',()=>todv.textContent=(+tod.value).toFixed(1));
+const opt=id=>document.getElementById(id).checked;
+
+/* ---------- particules ---------- */
+function updateParticles(dt,eye){
+  const R=28, TOP=26;
+  for(let i=0;i<NP;i++){
+    const k=pkind[i];
+    if(k<0.5){ // pluie
+      pvel[i*3+1]=-16-Math.abs(Math.sin(i*3.7))*8;
+      pvel[i*3]=Math.sin(i*1.3)*0.8; pvel[i*3+2]=Math.cos(i*2.1)*0.8;
+    } else if(k<1.5){ // neige
+      pvel[i*3+1]=-1.0-((i*7)%10)/12;
+      pvel[i*3]=Math.sin(i*1.7+uTime*0.001)*0.6; pvel[i*3+2]=Math.cos(i*2.9)*0.6;
+    } else {          // luciole : dérive lente près du sol
+      pvel[i*3+1]=Math.sin(uTime*0.02+i)*0.25;
+      pvel[i*3]=Math.sin(i*1.7+uTime*0.01)*0.5; pvel[i*3+2]=Math.cos(i*2.9+uTime*0.013)*0.5;
+    }
+    ppos[i*3]+=pvel[i*3]*dt; ppos[i*3+1]+=pvel[i*3+1]*dt; ppos[i*3+2]+=pvel[i*3+2]*dt;
+    // recyclage dans une boîte autour de la caméra
+    if(ppos[i*3+1]<0 || Math.abs(ppos[i*3]-eye[0])>R || Math.abs(ppos[i*3+2]-eye[2])>R){
+      ppos[i*3]=eye[0]+(hash(i,Math.floor(uTime*0.001))-0.5)*2*R;
+      ppos[i*3+1]=eye[1]+TOP*(0.3+0.7*hash(i+1,uTime));
+      ppos[i*3+2]=eye[2]+(hash(i+2,uTime)-0.5)*2*R;
+    }
+  }
+  gl.bindBuffer(gl.ARRAY_BUFFER,pvbo);
+  gl.bufferData(gl.ARRAY_BUFFER,ppos,gl.DYNAMIC_DRAW);
+}
+
+/* ---------- helpers de dessin ---------- */
+function sunDir(t){ const a=(t-6)/12*Math.PI;
+  return [Math.cos(a)*0.8, Math.sin(a), 0.35*Math.sin(a*0.7+1.0)]; }
+function drawMesh(p,proj,view){
+  gl.useProgram(p);
+  gl.uniformMatrix4fv(gl.getUniformLocation(p,'uProj'),false,proj);
+  gl.uniformMatrix4fv(gl.getUniformLocation(p,'uView'),false,view);
+  gl.bindBuffer(gl.ARRAY_BUFFER,vbo.pos); const aP=gl.getAttribLocation(p,'aPos');
+  gl.enableVertexAttribArray(aP); gl.vertexAttribPointer(aP,3,gl.FLOAT,false,0,0);
+  gl.bindBuffer(gl.ARRAY_BUFFER,vbo.nrm); const aN=gl.getAttribLocation(p,'aNrm');
+  if(aN>=0){gl.enableVertexAttribArray(aN); gl.vertexAttribPointer(aN,3,gl.FLOAT,false,0,0);}
+  gl.bindBuffer(gl.ARRAY_BUFFER,vbo.col); const aC=gl.getAttribLocation(p,'aCol');
+  if(aC>=0){gl.enableVertexAttribArray(aC); gl.vertexAttribPointer(aC,3,gl.FLOAT,false,0,0);}
+  gl.bindBuffer(gl.ARRAY_BUFFER,vbo.emi); const aE=gl.getAttribLocation(p,'aEmi');
+  if(aE>=0){gl.enableVertexAttribArray(aE); gl.vertexAttribPointer(aE,1,gl.FLOAT,false,0,0);}
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,vbo.idx);
+  gl.drawElements(gl.TRIANGLES,NIDX,gl.UNSIGNED_INT,0);
+}
+function drawQuad(p){
+  gl.useProgram(p);
+  gl.bindBuffer(gl.ARRAY_BUFFER,quadBO); const aP=gl.getAttribLocation(p,'aPos');
+  gl.enableVertexAttribArray(aP); gl.vertexAttribPointer(aP,2,gl.FLOAT,false,0,0);
+  gl.drawArrays(gl.TRIANGLES,0,3);
+}
+function bindTex(unit,tex,locName,p){ gl.activeTexture(gl.TEXTURE0+unit); gl.bindTexture(gl.TEXTURE_2D,tex);
+  gl.uniform1i(gl.getUniformLocation(p,locName),unit); }
+
+/* ---------- boucle ---------- */
+let uTime=0, lastT=performance.now(), frameNo=0, fpsAcc=0, fpsN=0;
+function frame(){
+  const now=performance.now();
+  const dt=Math.min(0.05,(now-lastT)/1000); lastT=now; uTime+=dt*100; frameNo++;
+  fpsAcc+=1/Math.max(dt,1e-3); fpsN++;
+  if(fpsN>=20){ document.getElementById('fps').textContent=(fpsAcc/fpsN).toFixed(0)+' FPS — '+(WEATHER[targetWeather()]||{}).label; fpsAcc=0; fpsN=0; }
+  resize();
+  const w=canvas.width,h=canvas.height, asp=w/h;
+  const t=+tod.value;
+  const sd=sunDir(t); const sl=Math.hypot(sd[0],sd[1],sd[2]); const sun=[sd[0]/sl,sd[1]/sl,sd[2]/sl];
+  const dayF=Math.pow(Math.min(1,Math.max(0,Math.sin((t-6)/12*Math.PI)*1.4)),0.6);
+
+  // transitions météo douces
+  const tw=WEATHER[targetWeather()];
+  const k=Math.min(1,dt*0.7);
+  for(const key of ['rain','snow','fog','cloud','sun','amb','storm'])
+    cur[key]+=(tw[key]-cur[key])*k;
+  cur.wet += ((cur.rain>0.3?1:0)-cur.wet)*Math.min(1,dt*0.4);
+  if(cur.storm>0.5 && Math.random()<dt*0.25) cur.lightning=1.0;
+  cur.lightning*=Math.exp(-dt*3.5);
+
+  const eye=[N/2+Math.cos(yaw)*Math.cos(pitch)*rad, 8+Math.sin(pitch)*rad, N/2+Math.sin(yaw)*Math.cos(pitch)*rad];
+  const view=lookAt(eye,[N/2,5,N/2],[0,1,0]);
+  const proj=perspective(0.9,asp,0.1,300);
+
+  /* ombre */
+  const sLight=[eye[0]+sun[0]*80, eye[1]+sun[1]*80, eye[2]+sun[2]*80];
+  const sView=lookAt(sLight,eye,[0,1,0]);
+  const sProj=ortho(-45,45,-45,45,1,160);
+  const shadowVP=mul(sProj,sView);
+  gl.bindFramebuffer(gl.FRAMEBUFFER,SHADOW.fb);
+  gl.viewport(0,0,SW,SW); gl.clearColor(1,1,1,1); gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+  gl.enable(gl.DEPTH_TEST); gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK);
+  drawMesh(pShadow,sProj,sView);
+  gl.disable(gl.CULL_FACE);
+
+  /* uniforms scène */
+  gl.useProgram(pScene);
+  gl.uniform3fv(gl.getUniformLocation(pScene,'uSunDir'),sun);
+  gl.uniform3fv(gl.getUniformLocation(pScene,'uCam'),eye);
+  gl.uniform1f(gl.getUniformLocation(pScene,'uDay'),dayF);
+  gl.uniform1f(gl.getUniformLocation(pScene,'uTime'),uTime);
+  gl.uniform1f(gl.getUniformLocation(pScene,'uFog'),cur.fog);
+  gl.uniform1f(gl.getUniformLocation(pScene,'uWet'),cur.wet);
+  gl.uniform1f(gl.getUniformLocation(pScene,'uLightning'),cur.lightning);
+  gl.uniform1f(gl.getUniformLocation(pScene,'uSunMul'),cur.sun);
+  gl.uniform1f(gl.getUniformLocation(pScene,'uAmbMul'),cur.amb);
+  gl.uniformMatrix4fv(gl.getUniformLocation(pScene,'uShadowVP'),false,shadowVP);
+  gl.uniform2f(gl.getUniformLocation(pScene,'uShadowOff'),1/SW,1/SW);
+  gl.uniform3fv(gl.getUniformLocation(pScene,'uLanterns'),LANTW);
+  gl.uniform1f(gl.getUniformLocation(pScene,'uCloud'),cur.cloud);
+  bindTex(0,SHADOW.t,'uShadow',pScene);
+
+  /* réflexion planaire */
+  const reflEye=[eye[0], 2*WL-eye[1], eye[2]];
+  const rView=lookAt(reflEye,[N/2, 2*WL-5, N/2],[0,1,0]);
+  const reflVP=mul(proj,rView);
+  gl.bindFramebuffer(gl.FRAMEBUFFER,reflT.fb);
+  gl.viewport(0,0,reflT.w,reflT.h); gl.clearColor(0,0,0,1); gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+  gl.frontFace(gl.CW);
+  drawMesh(pScene,proj,rView);
+  gl.frontFace(gl.CCW);
+
+  /* scène principale */
+  gl.bindFramebuffer(gl.FRAMEBUFFER,sceneT.fb);
+  gl.viewport(0,0,w,h); gl.clearColor(0.02,0.03,0.06,1); gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+  gl.disable(gl.BLEND);
+  gl.depthMask(false); gl.disable(gl.DEPTH_TEST);
+  gl.useProgram(pSky);
+  gl.uniformMatrix4fv(gl.getUniformLocation(pSky,'uInvVP'),false,mul(proj,view));
+  gl.uniform3fv(gl.getUniformLocation(pSky,'uSunDir'),sun);
+  gl.uniform1f(gl.getUniformLocation(pSky,'uDay'),dayF);
+  gl.uniform1f(gl.getUniformLocation(pSky,'uTime'),uTime);
+  gl.uniform1f(gl.getUniformLocation(pSky,'uAurora'),opt('aurora')?1:0);
+  gl.uniform3fv(gl.getUniformLocation(pSky,'uCamPos'),eye);
+  gl.uniform1f(gl.getUniformLocation(pSky,'uCloud'),cur.cloud);
+  gl.uniform1f(gl.getUniformLocation(pSky,'uSunMul'),cur.sun);
+  gl.uniform1f(gl.getUniformLocation(pSky,'uLightning'),cur.lightning);
+  drawQuad(pSky);
+  gl.enable(gl.DEPTH_TEST); gl.depthMask(true);
+  drawMesh(pScene,proj,view);
+  // eau
+  gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
+  gl.useProgram(pWater);
+  gl.uniformMatrix4fv(gl.getUniformLocation(pWater,'uProj'),false,proj);
+  gl.uniformMatrix4fv(gl.getUniformLocation(pWater,'uView'),false,view);
+  gl.uniformMatrix4fv(gl.getUniformLocation(pWater,'uReflVP'),false,reflVP);
+  gl.uniform3fv(gl.getUniformLocation(pWater,'uCam'),eye);
+  gl.uniform1f(gl.getUniformLocation(pWater,'uTime'),uTime);
+  gl.uniform1f(gl.getUniformLocation(pWater,'uDay'),dayF);
+  gl.uniform1f(gl.getUniformLocation(pWater,'uRain'),cur.rain);
+  gl.uniform3fv(gl.getUniformLocation(pWater,'uSunDir'),sun);
+  gl.uniform2f(gl.getUniformLocation(pWater,'uPix'),1/w,1/h);
+  bindTex(0,sceneT.t,'uScene',pWater); bindTex(1,reflT.t,'uRefl',pWater); bindTex(2,htex,'uHeight',pWater);
+  gl.bindBuffer(gl.ARRAY_BUFFER,wbo); const aP=gl.getAttribLocation(pWater,'aPos');
+  gl.enableVertexAttribArray(aP); gl.vertexAttribPointer(aP,3,gl.FLOAT,false,0,0);
+  gl.drawArrays(gl.TRIANGLE_FAN,0,4);
+  // particules pluie/neige
+  updateParticles(dt,eye);
+  gl.useProgram(pPart);
+  gl.uniformMatrix4fv(gl.getUniformLocation(pPart,'uProj'),false,proj);
+  gl.uniformMatrix4fv(gl.getUniformLocation(pPart,'uView'),false,view);
+  gl.uniform1f(gl.getUniformLocation(pPart,'uPx'),h*0.9);
+  gl.uniform1f(gl.getUniformLocation(pPart,'uRainAmt'),cur.rain);
+  gl.uniform1f(gl.getUniformLocation(pPart,'uSnowAmt'),cur.snow);
+  gl.uniform1f(gl.getUniformLocation(pPart,'uNight'),1-dayF);
+  gl.uniform1f(gl.getUniformLocation(pPart,'uTime'),uTime);
+  gl.depthMask(false);
+  gl.bindBuffer(gl.ARRAY_BUFFER,pvbo);
+  const aPos=gl.getAttribLocation(pPart,'aPos'); gl.enableVertexAttribArray(aPos);
+  gl.vertexAttribPointer(aPos,3,gl.FLOAT,false,0,0);
+  const aKind=gl.getAttribLocation(pPart,'aKind');
+  if(aKind>=0){
+    gl.enableVertexAttribArray(aKind);
+    if(!pPart._kbo){ pPart._kbo=gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER,pPart._kbo);
+      gl.bufferData(gl.ARRAY_BUFFER,pkind,gl.STATIC_DRAW); }
+    else gl.bindBuffer(gl.ARRAY_BUFFER,pPart._kbo);
+    gl.vertexAttribPointer(aKind,1,gl.FLOAT,false,0,0);
+  }
+  gl.drawArrays(gl.POINTS,0,NP);
+  gl.depthMask(true);
+  gl.disable(gl.BLEND);
+
+  /* bloom */
+  gl.bindFramebuffer(gl.FRAMEBUFFER,brightT.fb); gl.viewport(0,0,brightT.w,brightT.h);
+  gl.useProgram(pBright); bindTex(0,sceneT.t,'uTex',pBright);
+  gl.uniform1f(gl.getUniformLocation(pBright,'uTh'),1.0); drawQuad(pBright);
+  gl.bindFramebuffer(gl.FRAMEBUFFER,blurT.fb); gl.viewport(0,0,blurT.w,blurT.h);
+  gl.useProgram(pBlur); bindTex(0,brightT.t,'uTex',pBlur);
+  gl.uniform2f(gl.getUniformLocation(pBlur,'uDir'),1/brightT.w,0); drawQuad(pBlur);
+  gl.bindFramebuffer(gl.FRAMEBUFFER,brightT.fb);
+  bindTex(0,blurT.t,'uTex',pBlur);
+  gl.uniform2f(gl.getUniformLocation(pBlur,'uDir'),0,1/brightT.h); drawQuad(pBlur);
+
+  /* god rays */
+  gl.bindFramebuffer(gl.FRAMEBUFFER,godT.fb); gl.viewport(0,0,w,h);
+  gl.useProgram(pGod);
+  bindTex(0,SHADOW.t,'uShadow',pGod);
+  gl.uniformMatrix4fv(gl.getUniformLocation(pGod,'uProj'),false,proj);
+  gl.uniformMatrix4fv(gl.getUniformLocation(pGod,'uInvView'),false,invertRigid(view));
+  gl.uniform3fv(gl.getUniformLocation(pGod,'uSunDir'),sun);
+  gl.uniform3fv(gl.getUniformLocation(pGod,'uCam'),eye);
+  gl.uniform1f(gl.getUniformLocation(pGod,'uDay'),dayF);
+  gl.uniform1f(gl.getUniformLocation(pGod,'uSunMul'),cur.sun);
+  gl.uniformMatrix4fv(gl.getUniformLocation(pGod,'uShadowVP'),false,shadowVP);
+  drawQuad(pGod);
+
+  /* composite final */
+  gl.bindFramebuffer(gl.FRAMEBUFFER,null); gl.viewport(0,0,w,h);
+  gl.useProgram(pComp);
+  bindTex(0,sceneT.t,'uScene',pComp); bindTex(1,brightT.t,'uBloom',pComp); bindTex(2,SHADOW.t,'uShadow',pComp); bindTex(3,godT.t,'uGod',pComp);
+  gl.uniform2f(gl.getUniformLocation(pComp,'uPix'),1/w,1/h);
+  const pv=mul(proj,view);
+  gl.uniform3f(gl.getUniformLocation(pComp,'uSunView'),
+    pv[0]*sun[0]+pv[4]*sun[1]+pv[8]*sun[2],
+    pv[1]*sun[0]+pv[5]*sun[1]+pv[9]*sun[2],
+    pv[2]*sun[0]+pv[6]*sun[1]+pv[10]*sun[2]);
+  gl.uniform3fv(gl.getUniformLocation(pComp,'uSunDir'),sun);
+  gl.uniform3fv(gl.getUniformLocation(pComp,'uCam'),eye);
+  gl.uniform1f(gl.getUniformLocation(pComp,'uDay'),dayF);
+  gl.uniform1f(gl.getUniformLocation(pComp,'uTime'),uTime);
+  gl.uniform1f(gl.getUniformLocation(pComp,'uGodOn'),opt('godrays')?1:0);
+  gl.uniform1f(gl.getUniformLocation(pComp,'uBloomOn'),opt('bloom')?1:0);
+  gl.uniform1f(gl.getUniformLocation(pComp,'uRainAmt'),cur.rain);
+  gl.uniform1f(gl.getUniformLocation(pComp,'uLightning'),cur.lightning);
+  drawQuad(pComp);
+
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
