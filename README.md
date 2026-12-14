@@ -5,11 +5,11 @@ Pack de shaders complet (format classique **OptiFine**, **GLSL 120**) pensé pou
 ## Installation (Minecraft 1.21.1)
 
 1. Installe **OptiFine HD UJ pour 1.21.1** (ou Iris Shaders + Sodium, le pack GLSL 120 est compatible avec les deux).
-2. Télécharge ce dépôt en ZIP (`Code > Download ZIP`) et place le `.zip` dans `.minecraft/shaderpacks/`.
+2. Télécharge ce dépôt en ZIP (`Code > Download ZIP`). **Attention** : le ZIP GitHub contient un dossier racine `Shader-minecraft-<branche>/` — pour que Minecraft reconnaisse le pack, le ZIP doit contenir `shaders/` **à sa racine**. Recompresse le contenu du dossier (ou glisse le dossier `shaders/` + `shaders.properties` dans un ZIP vide) et place ce `.zip` dans `.minecraft/shaderpacks/`.
 3. Lance le jeu : **Options vidéo > Shaders** > sélectionne le pack.
 4. Ouvre **Shader Pack Settings** pour régler tous les effets (voir ci-dessous).
 
-> Le pack est écrit en `#version 120` (`varying`, `texture2D`, `gl_FragData`), le dialecte supporté par OptiFine 1.21.1 et Iris. En cas d'effet absent, consulte `.minecraft/logs/latest.log` (lignes contenant `shader`).
+> Le pack est écrit en `#version 120` (`varying`, `texture2D`, `gl_FragData`), le dialecte supporté par OptiFine 1.21.1 et Iris. Tous les `#include` ont été **inlinés** : chaque shader est autonome. En cas d'erreur, consulte `.minecraft/logs/latest.log` : les lignes `[Shaders] ... error` / `0(<ligne>) : error C...` juste au-dessus de `Invalid program "<nom>"` donnent la cause exacte — copie-les dans la PR si besoin.
 
 ## Aperçu du rendu sans lancer Minecraft
 
