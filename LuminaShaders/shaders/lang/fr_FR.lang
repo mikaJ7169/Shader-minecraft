@@ -1,0 +1,70 @@
+screen.LIGHT=Lumière & Ombres
+screen.WATER=Eau
+screen.MATERIALS=Matériaux (PBR)
+screen.ATMOSPHERE=Atmosphère
+screen.POSTFX=Post-traitement
+
+profile.LOW=Bas (performance)
+profile.MEDIUM=Moyen (équilibré)
+profile.DEFAULT=Moyen (équilibré)
+profile.HIGH=Haut (cinématique)
+
+option.GOD_RAYS=Rayons volumétriques (god rays)
+option.GOD_RAYS.comment=Rayons de soleil à travers les feuilles et les nuages, intensité variable selon l'heure.
+option.GOD_RAY_SAMPLES=Échantillons god rays
+option.GOD_RAY_SAMPLES.comment=Plus d'échantillons = rayons plus lisses, coût GPU plus élevé.
+option.SHADOW_SOFTNESS=Douceur de la pénombre
+option.SHADOW_SOFTNESS.comment=Taille de la pénombre réaliste selon la source lumineuse.
+option.SHADOW_FILTER=Ombres filtrées (PCF)
+option.SSAO=Occlusion ambiante (SSAO)
+option.SSAO.comment=Creuse les recoins, jonctions de blocs et grottes.
+option.SSAO_SAMPLES=Échantillons SSAO
+option.TORCH_FLICKER=Flicker des torches
+option.TORCH_FLICKER.comment=Variation organique de l'intensité du feu et des torches.
+option.SSS=Sub-surface scattering
+option.SSS.comment=La lumière traverse légèrement végétation et neige.
+
+option.WATER_WAVES=Vagues et ondulations
+option.WATER_SPEED=Vitesse de l'eau
+option.WATER_REFLECT=Réflexions dynamiques
+option.WATER_REFLECT.comment=Réflexions en espace écran : jamais figées.
+option.WATER_REFRACT=Réfraction & profondeur
+option.WATER_REFRACT.comment=Voir le fond des rivières, transparence selon la profondeur.
+option.CAUSTICS=Caustiques
+option.CAUSTICS.comment=Motifs lumineux ondulants au fond de l'eau.
+
+option.POM=Parallax occlusion mapping
+option.POM.comment=Relief réel des briques/pavés/écorces (requiert un resource pack avec heightmaps, sinon repli automatique).
+option.POM_DEPTH=Profondeur du relief
+option.POM_SAMPLES=Pas du raymarching POM
+option.ROUGHNESS_OVERRIDE=Rugosité forcée
+option.ROUGHNESS_OVERRIDE.comment=-1.0 = PBR automatique / labPBR si resource pack.
+option.METALLIC_OVERRIDE=Métalllicité forcée
+option.HEAT_HAZE=Heat haze
+option.HEAT_HAZE.comment=Distorsion subtile de l'air au-dessus de la lave et du feu.
+
+option.FOG_DENSITY=Densité du brouillard
+option.AURORA=Aurores boréales
+option.AMBIENT_PARTICLES=Particules ambiantes
+option.AMBIENT_PARTICLES.comment=Poussière en suspension, lucioles la nuit.
+option.LENS_FLARE=Lens flare
+option.LENS_FLARE.comment=Flare discret en regardant vers le soleil.
+option.MOON_HALO=Halo lunaire
+option.LIGHTNING_LIGHT=Éclairs d'orage
+option.LIGHTNING_LIGHT.comment=Illumination globale temporaire du ciel pendant les orages.
+
+option.BLOOM=Bloom
+option.BLOOM.comment=Bloom subtil sur torches, lave et soleil, sans éblouir.
+option.BLOOM_STRENGTH=Intensité du bloom
+option.COLOR_GRADING=Étalonnage colorimétrique
+option.COLOR_GRADING.comment=Chaud au crépuscule, froid à midi.
+option.TAA=Anti-aliasing temporel (TAA)
+option.DOF=Profondeur de champ
+option.DOF.comment=Très légère, pour ne pas gêner le gameplay.
+option.DOF_STRENGTH=Intensité du DoF
+option.MOTION_BLUR=Motion blur
+option.MOTION_BLUR.comment=Adoucit les mouvements de caméra rapides.
+option.MOTION_BLUR_STRENGTH=Intensité du motion blur
+option.CHROMATIC_ABERRATION=Aberration chromatique
+option.CHROMATIC_ABERRATION.comment=À peine perceptible sur les bords.
+option.VIGNETTE=Vignettage
