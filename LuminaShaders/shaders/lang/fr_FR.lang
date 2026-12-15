@@ -37,9 +37,9 @@ option.POM=Parallax occlusion mapping
 option.POM.comment=Relief réel des briques/pavés/écorces (requiert un resource pack avec heightmaps, sinon repli automatique).
 option.POM_DEPTH=Profondeur du relief
 option.POM_SAMPLES=Pas du raymarching POM
-option.ROUGHNESS_OVERRIDE=Rugosité forcée
-option.ROUGHNESS_OVERRIDE.comment=-1.0 = PBR automatique / labPBR si resource pack.
-option.METALLIC_OVERRIDE=Métalllicité forcée
+option.FORCE_ROUGHNESS=Rugosité forcée
+option.ROUGHNESS_VALUE.comment=Active via FORCE_ROUGHNESS=1 ; sinon PBR automatique / labPBR.
+option.FORCE_METALLIC=Métalllicité forcée
 option.HEAT_HAZE=Heat haze
 option.HEAT_HAZE.comment=Distorsion subtile de l'air au-dessus de la lave et du feu.
 

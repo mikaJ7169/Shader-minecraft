@@ -18,8 +18,10 @@
 #define POM 1 // [0 1] Parallax occlusion mapping
 #define POM_DEPTH 0.35 // [0.1 0.2 0.35 0.5 0.75] Profondeur du relief POM
 #define POM_SAMPLES 32 // [16 32 48 64] Pas de raymarching POM
-#define ROUGHNESS_OVERRIDE -1.0 // [-1.0 0.1 0.3 0.5 0.7 0.9] Rugosite forcee (-1 = auto PBR)
-#define METALLIC_OVERRIDE -1.0 // [-1.0 0.0 0.2 0.5 0.8 1.0] Metallicite forcee (-1 = auto)
+#define FORCE_ROUGHNESS 0 // [0 1] Forcer la rugosite (1 = actif)
+#define ROUGHNESS_VALUE 0.5 // [0.1 0.3 0.5 0.7 0.9] Rugosite forcee
+#define FORCE_METALLIC 0 // [0 1] Forcer la metallicite (1 = actif)
+#define METALLIC_VALUE 0.0 // [0.0 0.2 0.5 0.8 1.0] Metallicite forcee
 #define HEAT_HAZE 1 // [0 1] Distorsion de l'air au-dessus de la lave/feu
 
 #define FOG_DENSITY 1.0 // [0.5 1.0 1.5 2.0] Densite du brouillard de distance

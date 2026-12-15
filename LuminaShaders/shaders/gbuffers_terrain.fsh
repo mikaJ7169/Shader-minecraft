@@ -127,13 +127,13 @@ void main(){
         metal = specTex.g;                            // labPBR: g = metalness/F0
         emissive = texture2D(specular, uv).a;         // labPBR: a = emissive
     } else {
-        #if ROUGHNESS_OVERRIDE >= 0.0
-        rough = ROUGHNESS_OVERRIDE;
+        #if FORCE_ROUGHNESS == 1
+        rough = ROUGHNESS_VALUE;
         #else
         rough = clamp(1.0 - luminance(albedoLin.rgb) * 0.35 - albedoLin.g * 0.15, 0.08, 0.95);
         #endif
-        #if METALLIC_OVERRIDE >= 0.0
-        metal = METALLIC_OVERRIDE;
+        #if FORCE_METALLIC == 1
+        metal = METALLIC_VALUE;
         #else
         metal = 0.0;
         #endif

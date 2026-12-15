@@ -100,7 +100,7 @@ void main(){
     // ---- lens flare discret vers le soleil ----
 #if LENS_FLARE == 1
     {
-        vec3 sunClip = gbufferProjection * vec4(normalize(sunPosition), 1.0);
+        vec4 sunClip = gbufferProjection * vec4(normalize(sunPosition), 1.0);
         if (sunClip.w > 0.0) {
             vec2 sunUV = sunClip.xy / sunClip.w * 0.5 + 0.5;
             vec2 d = texcoord - sunUV;
@@ -119,7 +119,7 @@ void main(){
     // ---- halo lunaire ----
 #if MOON_HALO == 1
     {
-        vec3 moonClip = gbufferProjection * vec4(normalize(moonPosition), 1.0);
+        vec4 moonClip = gbufferProjection * vec4(normalize(moonPosition), 1.0);
         if (moonClip.w > 0.0) {
             vec2 moonUV = moonClip.xy / moonClip.w * 0.5 + 0.5;
             float d = length(texcoord - moonUV);
